@@ -6,6 +6,12 @@ All notable changes to TandemClip are documented here. The format is based on
 
 ## Unreleased
 
+## [0.25.6] · 2026-11-28
+- Choose the Clipboard Picker shortcut in Settings → General → Picker
+  Shortcut. Shift-Command-V remains the default. You can record another
+  shortcut, disable it, or reset it on each Mac. Clipboard Picker stays
+  available from the TandemClip menu bar.
+
 ## [0.25.5] — 2026-10-06
 - Crash reporting: Settings now says when the crash reporter could not start,
   instead of showing it as on. Turning it off and on again retries. A report

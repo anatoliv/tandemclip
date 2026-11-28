@@ -1,9 +1,10 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// A system-wide hot key via Carbon `RegisterEventHotKey` — works without
-/// Accessibility/Input-Monitoring permission (unlike NSEvent global monitors).
-final class GlobalHotKey {
+/// Carbon's existing global shortcut API does not require an event tap or
+/// Accessibility/Input Monitoring permission.
+final class GlobalHotKey: PickerShortcutRegistration {
+    private static let signature = OSType(0x54434C50) // TCLP
     private var ref: EventHotKeyRef?
     private let id: UInt32
 
@@ -11,38 +12,39 @@ final class GlobalHotKey {
     private static var nextID: UInt32 = 1
     private static var installed = false
 
-    /// Default: ⇧⌘V (keyCode 9 = V; modifiers cmd|shift).
-    init?(keyCode: UInt32 = UInt32(kVK_ANSI_V),
-          modifiers: UInt32 = UInt32(cmdKey | shiftKey),
-          action: @escaping () -> Void) {
-        id = GlobalHotKey.nextID
-        GlobalHotKey.nextID += 1
-        GlobalHotKey.handlers[id] = action
-        GlobalHotKey.installHandlerOnce()
-
-        let hkID = EventHotKeyID(signature: OSType(0x54434C50 /* 'TCLP' */), id: id)
-        let status = RegisterEventHotKey(keyCode, modifiers, hkID,
-                                         GetApplicationEventTarget(), 0, &ref)
-        if status != noErr { GlobalHotKey.handlers[id] = nil; return nil }
+    init?(chord: PickerShortcut, action: @escaping () -> Void) {
+        guard Self.installHandlerOnce() else { return nil }
+        id = Self.nextID
+        Self.nextID += 1
+        let hotKey = EventHotKeyID(signature: Self.signature, id: id)
+        let status = RegisterEventHotKey(chord.keyCode, chord.modifiers, hotKey,
+                                         GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &ref)
+        guard status == noErr, ref != nil else { return nil }
+        Self.handlers[id] = action
     }
 
     deinit {
+        Self.handlers[id] = nil
         if let ref { UnregisterEventHotKey(ref) }
-        GlobalHotKey.handlers[id] = nil
     }
 
-    private static func installHandlerOnce() {
-        guard !installed else { return }
-        installed = true
+    private static func installHandlerOnce() -> Bool {
+        if installed { return true }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
                                  eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ -> OSStatus in
-            var hkID = EventHotKeyID()
-            GetEventParameter(event, EventParamName(kEventParamDirectObject),
-                              EventParamType(typeEventHotKeyID), nil,
-                              MemoryLayout<EventHotKeyID>.size, nil, &hkID)
-            DispatchQueue.main.async { GlobalHotKey.handlers[hkID.id]?() }
+        let result = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ -> OSStatus in
+            var hotKey = EventHotKeyID()
+            let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                           EventParamType(typeEventHotKeyID), nil,
+                                           MemoryLayout<EventHotKeyID>.size, nil, &hotKey)
+            guard status == noErr, hotKey.signature == GlobalHotKey.signature else {
+                return OSStatus(eventNotHandledErr)
+            }
+            let id = hotKey.id
+            DispatchQueue.main.async { GlobalHotKey.handlers[id]?() }
             return noErr
         }, 1, &spec, nil, nil)
+        installed = result == noErr
+        return installed
     }
 }

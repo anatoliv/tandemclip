@@ -1,11 +1,13 @@
 import SwiftUI
 import AppKit
+import Carbon.HIToolbox
 
 /// Observable bridge over `Config`: each property mirrors a setting and writes
 /// back through on change (persisting to UserDefaults + posting Config.didChange).
 final class SettingsModel: ObservableObject {
     let config: Config
     let engine: SyncEngine
+    let pickerShortcut: PickerShortcutController?
 
     @Published var mode: SyncMode { didSet { config.mode = mode } }
     @Published var previewLevel: PreviewLevel { didSet { config.previewLevel = previewLevel } }
@@ -162,9 +164,10 @@ final class SettingsModel: ObservableObject {
     @Published var allowedSSIDs: [String] { didSet { config.allowedSSIDs = allowedSSIDs } }
     @Published var wifiFailOpen: Bool { didSet { config.wifiFailOpen = wifiFailOpen } }
 
-    init(config: Config, engine: SyncEngine) {
+    init(config: Config, engine: SyncEngine, pickerShortcut: PickerShortcutController? = nil) {
         self.config = config
         self.engine = engine
+        self.pickerShortcut = pickerShortcut
         mode = config.mode
         previewLevel = config.previewLevel
         role = config.role
@@ -275,8 +278,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let model: SettingsModel
 
-    init(config: Config, engine: SyncEngine) {
-        model = SettingsModel(config: config, engine: engine)
+    init(config: Config, engine: SyncEngine, pickerShortcut: PickerShortcutController) {
+        model = SettingsModel(config: config, engine: engine, pickerShortcut: pickerShortcut)
     }
 
     /// Open Settings, optionally jumping to a specific tab (a `Tab` rawValue
@@ -502,6 +505,9 @@ struct SettingsView: View {
                     ("Start paused", "launch with syncing off until you hit Resume in the menu. Nothing is shared right after boot.", "general-startup#Start paused"),
                 ])
             }
+            if let pickerShortcut = model.pickerShortcut {
+                PickerShortcutSettings(controller: pickerShortcut)
+            }
             Section {
                 TextField("Display name", text: $model.deviceDisplayName,
                           prompt: Text(Host.current().localizedName ?? "Mac"))
@@ -621,7 +627,7 @@ struct SettingsView: View {
                 Text("History")
             } footer: {
                 SettingsBullets(items: [
-                    ("Keep clipboard history", "remember recent clips for this session (in memory only, cleared when the app quits). Browse them in the picker with ⇧⌘V.", "content-history#master switch"),
+                    ("Keep clipboard history", "remember recent clips for this session (in memory only, cleared when the app quits). Browse them in the Clipboard Picker, opened from the menu bar or with your shortcut.", "content-history#master switch"),
                     ("Keep in history / Show in picker", "how many clips are remembered, and how many of those the picker lists.", "content-history#how many"),
                     ("Clear History Now", "wipes the session history and the received-files cache from disk.", "content-history#Clear History Now"),
                 ])
@@ -1021,5 +1027,142 @@ struct SettingsView: View {
         model.config.revokeDevice(id)
         model.engine.trustedDevicesChanged()
         refreshSecurity()
+    }
+}
+
+private struct PickerShortcutSettings: View {
+    @ObservedObject var controller: PickerShortcutController
+
+    var body: some View {
+        Section {
+            HStack {
+                Text("Clipboard Picker")
+                Spacer()
+                Text(controller.status.settingsLabel)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Current shortcut: \(controller.status.settingsLabel)")
+                PickerShortcutRecorder(controller: controller)
+                    .fixedSize()
+                Button("Disable") { controller.apply(nil) }
+                    .disabled(controller.status == .disabled || controller.isRecording)
+                Button("Reset") { controller.reset() }
+                    .disabled(controller.isRecording)
+            }
+            if let message = controller.message {
+                Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+        } header: {
+            Text("Picker Shortcut")
+        } footer: {
+            SettingsBullets(items: [
+                ("Picker shortcut", "Default: ⇧⌘V. Record a chord for this Mac, or turn it off and open Clipboard Picker from the menu bar.", "general-picker-shortcut"),
+            ])
+        }
+    }
+}
+
+/// An ordinary first responder in the Settings window, not an event monitor.
+/// The rest of the app never observes ordinary typing.
+private struct PickerShortcutRecorder: NSViewRepresentable {
+    let controller: PickerShortcutController
+
+    func makeNSView(context: Context) -> RecorderButton {
+        RecorderButton(controller: controller)
+    }
+
+    func updateNSView(_ button: RecorderButton, context: Context) {}
+
+    static func dismantleNSView(_ button: RecorderButton, coordinator: ()) {
+        button.endCapture()
+    }
+
+    final class RecorderButton: NSButton {
+        private let controller: PickerShortcutController
+        private var recording = false
+        private var keyWindowObserver: NSObjectProtocol?
+
+        init(controller: PickerShortcutController) {
+            self.controller = controller
+            super.init(frame: .zero)
+            title = "Record…"
+            bezelStyle = .rounded
+            target = self
+            action = #selector(toggleCapture)
+            setAccessibilityLabel("Record Picker shortcut")
+            setAccessibilityHelp("While focused, press a key with Command, Option or Control. Escape cancels.")
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override var acceptsFirstResponder: Bool { true }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let keyWindowObserver {
+                NotificationCenter.default.removeObserver(keyWindowObserver)
+                self.keyWindowObserver = nil
+            }
+            if let window {
+                keyWindowObserver = NotificationCenter.default.addObserver(
+                    forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+                ) { [weak self] _ in self?.endCapture() }
+            } else {
+                endCapture()
+            }
+        }
+
+        deinit {
+            if let keyWindowObserver { NotificationCenter.default.removeObserver(keyWindowObserver) }
+        }
+
+        @objc private func toggleCapture() {
+            if recording {
+                endCapture()
+            } else if let window, window.isKeyWindow, window.makeFirstResponder(self) {
+                recording = true
+                title = "Press shortcut…"
+                controller.setRecording(true)
+            }
+        }
+
+        func endCapture() {
+            guard recording else { return }
+            recording = false
+            title = "Record…"
+            controller.setRecording(false)
+        }
+
+        override func resignFirstResponder() -> Bool {
+            endCapture()
+            return super.resignFirstResponder()
+        }
+
+        override func keyDown(with event: NSEvent) {
+            if !capture(event) { super.keyDown(with: event) }
+        }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            capture(event) || super.performKeyEquivalent(with: event)
+        }
+
+        private func capture(_ event: NSEvent) -> Bool {
+            guard recording, event.type == .keyDown, window?.isKeyWindow == true,
+                  window?.firstResponder === self else { return false }
+            if event.isARepeat { return true }
+            let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            if (event.keyCode == UInt16(kVK_Escape) && flags.isEmpty)
+                || (event.keyCode == UInt16(kVK_Tab) && flags.subtracting(.shift).isEmpty) {
+                endCapture()
+                return event.keyCode == UInt16(kVK_Escape)
+            }
+            var modifiers: UInt32 = 0
+            if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
+            if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
+            if flags.contains(.option) { modifiers |= UInt32(optionKey) }
+            if flags.contains(.control) { modifiers |= UInt32(controlKey) }
+            endCapture()
+            controller.apply(PickerShortcut(keyCode: UInt32(event.keyCode), modifiers: modifiers))
+            return true
+        }
     }
 }

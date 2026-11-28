@@ -37,9 +37,9 @@ deliberately leaves TandemClip alone and Sparkle does the updating.
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/picker-demo.gif" width="680" alt="The ⇧⌘V picker: browse the shared fleet timeline, preview a clip, then clean it up or ask it with a local or hosted model" />
+  <img src="docs/screenshots/picker-demo.gif" width="680" alt="The Clipboard Picker: browse the shared fleet timeline, preview a clip, then clean it up or ask it with a local or hosted model" />
   <br />
-  <em>The ⇧⌘V picker, browse every Mac's clips, preview them, and clean up or ask a clip with AI.</em>
+  <em>The Clipboard Picker, browse every Mac's clips, preview them, and clean up or ask a clip with AI.</em>
 </p>
 
 | First run | Guided settings |
@@ -64,10 +64,12 @@ LAN that share a pairing code and approve each other's device keys sync their cl
   pairing code, trusted device keys, Wi-Fi network guard, launch-at-login.
 - **Private**: PSK-TLS keyed by your pairing code; password-manager/concealed
   content is never synced.
-- **Clipboard picker** (⇧⌘V): a visual browser: search + preview recent clips
+- **Clipboard picker** (default ⇧⌘V): a visual browser: search + preview recent clips
   (text/image/file), grab any Mac's current clipboard, keyboard-navigate,
   ⌘1–9 quick-pick. Shared fleet timeline (Mirror mode) so every Mac sees the
-  same recent clips.
+  same recent clips. Change, disable, or reset the shortcut in Settings →
+  General → Picker Shortcut. You can always open Clipboard Picker from the
+  TandemClip menu bar.
 - **Auto-update** via Sparkle (menu → Check for Updates…).
 - **Reconnect**: a menu-bar action that rebuilds LAN discovery and peer
   connections when sync goes quiet after sleep/wake, a Wi-Fi roam, or a long

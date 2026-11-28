@@ -4,13 +4,13 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>TandemClip: LAN clipboard sync for your Macs</title>
-<meta name="description" content="Your clipboard, in sync across your Macs. Free and open source (MIT). LAN-only, end-to-end encrypted, no cloud, no account. Text, rich text, images, files and folders, plus a visual picker, semantic search and bring-your-own AI." />
+<meta name="description" content="Your clipboard, in sync across your Macs. Free and open source (MIT). End-to-end encrypted LAN clipboard sync, no relay or account required. Visual picker, on-device search and optional AI." />
 <meta name="theme-color" content="#0d0e11" />
 <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <meta property="og:title" content="TandemClip: LAN clipboard sync for your Macs" />
-<meta property="og:description" content="Copy on one Mac, paste on another. LAN-only, end-to-end encrypted, no cloud. Text, images, files, a visual picker, semantic search and bring-your-own AI." />
+<meta property="og:description" content="Copy on one Mac, paste on another. End-to-end encrypted LAN clipboard sync, no relay required. Visual picker, on-device search and optional AI." />
 <meta property="og:type" content="website" />
 <meta property="og:url" content="https://tandemclip.com/" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -217,7 +217,7 @@
         <a class="link" href="#ai">AI</a>
         <a class="link" href="#security">Security</a>
         <a class="link" href="https://github.com/anatoliv/tandemclip" target="_blank" rel="noopener noreferrer">Source</a>
-        <a class="btn btn-primary" href="/TandemClip_0.25.5_aarch64.dmg" download>Download</a>
+        <a class="btn btn-primary" href="/TandemClip_0.25.6_aarch64.dmg" download>Download</a>
       </nav>
     </div>
   </div>
@@ -233,11 +233,12 @@
       <p class="t-body t-mute lede" style="margin-top:24px; font-size:18px;">
         TandemClip shares your clipboard between your Macs over the local network: copy
         on one, paste on another. Text, rich text, images, files and folders, all at full
-        fidelity. End-to-end encrypted with a code only you hold. No cloud, no account,
-        nothing ever leaves your network.
+        fidelity. Sync is end-to-end encrypted and uses no internet relay or account.
+        <a href="#ai">Optional AI</a> is off by default. If you enable it and use a hosted model,
+        AI features send the text they process to that service.
       </p>
       <div class="row">
-        <a class="btn btn-primary" href="/TandemClip_0.25.5_aarch64.dmg" download>
+        <a class="btn btn-primary" href="/TandemClip_0.25.6_aarch64.dmg" download>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 12l5 5 5-5"/><path d="M5 21h14"/></svg>
           Download for macOS
         </a>
@@ -245,7 +246,7 @@
       </div>
       <p class="t-small t-faint" style="margin-top:14px;">Free · macOS 13+ · Apple Silicon · Developer&nbsp;ID signed &amp; notarized · auto-updates</p>
       <div class="trust">
-        <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="2"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>LAN-only, PSK-TLS encrypted</span>
+        <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="2"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>LAN sync, PSK-TLS encrypted</span>
         <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg>Propagates in under a second</span>
         <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8l10 5 10-5z"/><path d="M2 16l10 5 10-5"/></svg>Mirror or Manual</span>
         <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.9a3.4 3.4 0 0 0-.9-2.6c3-.3 6.2-1.5 6.2-6.7A5.2 5.2 0 0 0 20 4.8 4.8 4.8 0 0 0 19.9 1S18.7.6 16 2.5a13.4 13.4 0 0 0-7 0C6.3.6 5.1 1 5.1 1A4.8 4.8 0 0 0 5 4.8a5.2 5.2 0 0 0-1.4 3.6c0 5.2 3.2 6.4 6.2 6.7a3.4 3.4 0 0 0-.9 2.6V22"/></svg>Open source · MIT</span>
@@ -258,7 +259,7 @@
     <div class="shell">
       <div class="showcase">
         <video class="showvid" autoplay muted loop playsinline preload="metadata" poster="/demo-poster.jpg"
-               aria-label="Copy on one Mac, paste on another. End-to-end encrypted over your LAN, no cloud">
+               aria-label="Copy on one Mac, paste on another. Clipboard sync is end-to-end encrypted over your LAN">
           <source src="/tandemclip-demo.mp4" type="video/mp4" />
         </video>
       </div>
@@ -276,10 +277,10 @@
         Apple's Universal Clipboard needs the same Apple ID, Bluetooth proximity, and is
         often disabled on managed machines. TandemClip needs none of that. Any Macs on the
         same network can sync after you enter a shared pairing code and approve each other's
-        fingerprints. Nothing leaves the LAN.
+        fingerprints. Clipboard sync stays on the LAN.
       </p>
       <div class="stats">
-        <div class="cell"><div class="n"><em>0</em></div><div class="k">Servers, relays, or accounts</div></div>
+        <div class="cell"><div class="n"><em>0</em></div><div class="k">Internet relays or accounts required for sync</div></div>
         <div class="cell"><div class="n">&lt;<em>1s</em></div><div class="k">Typical propagation across the mesh</div></div>
         <div class="cell"><div class="n"><em>600k</em></div><div class="k">PBKDF2 iterations on your code</div></div>
         <div class="cell"><div class="n"><em>100</em> MB</div><div class="k">Per-clip transfer ceiling</div></div>
@@ -361,8 +362,10 @@
         <div>
           <h2 class="t-h2">A visual browser for every clip, on every&nbsp;Mac.</h2>
           <p class="t-body t-mute" style="margin-top:16px;">
-            Press <span class="kbd"><span class="key">⇧</span><span class="key">⌘</span><span class="key">V</span></span> to open a searchable window of recent clips from your whole fleet.
-            Preview, navigate by keyboard, and grab the item you need.
+            Open <b>Clipboard Picker</b> from the TandemClip menu bar, or press the default
+            <span class="kbd"><span class="key">⇧</span><span class="key">⌘</span><span class="key">V</span></span> shortcut.
+            Change, disable, or reset it in <b>Settings → General → Picker Shortcut</b>.
+            Preview recent clips, navigate by keyboard, and grab the item you need.
           </p>
           <ul class="checks">
             <li><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span><b>Shared fleet timeline.</b> In Mirror mode every Mac sees the same recent clips, grouped into per-Mac collapsible sections.</span></li>
@@ -409,7 +412,7 @@
         <div class="card">
           <div class="ic"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></div>
           <h3 class="t-h3">Search by meaning</h3>
-          <p class="t-body t-mute" style="margin-top:8px;">On-device semantic search across your history, full clip text, and even OCR'd text inside screenshots. Describe it and TandemClip finds it. Nothing leaves the Mac.</p>
+          <p class="t-body t-mute" style="margin-top:8px;">On-device semantic search across your history, full clip text, and even OCR'd text inside screenshots. Describe it and TandemClip finds it right on your Mac.</p>
         </div>
         <div class="card">
           <div class="ic"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg></div>
@@ -448,7 +451,7 @@
             <li><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span><b>Compose &amp; clean up.</b> A compose area with editable tone presets, auto-tone by destination app, changelog provenance, and a fallback endpoint.</span></li>
             <li><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span><b>Act on clips.</b> On-demand Summarize, opt-in smart titles, and opt-in translation of incoming clips.</span></li>
             <li><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span><b>Ask your clipboard.</b> Retrieval-grounded answers over your own history: ask a question, get an answer cited from your clips.</span></li>
-            <li><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span><b>Private by construction.</b> Local models keep everything on-device; off-LAN endpoints are HTTPS-enforced.</span></li>
+            <li><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg><span><b>Choose where AI runs.</b> Processing stays on this Mac if both your model and any fallback run here. A hosted endpoint receives the text needed for the feature.</span></li>
           </ul>
         </div>
         <div class="mock" aria-hidden="true">
@@ -472,7 +475,7 @@
   <section id="security">
     <div class="shell">
       <div class="kicker">Private by design</div>
-      <h2 class="t-h2 lede">Your clipboard never leaves your network.</h2>
+      <h2 class="t-h2 lede">Clipboard sync stays on your local network.</h2>
       <div class="feat cols2">
         <div class="item">
           <div class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
@@ -480,7 +483,7 @@
         </div>
         <div class="item">
           <div class="ic"><svg viewBox="0 0 24 24"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg></div>
-          <div><h3>No cloud, no relay</h3><p>Peers talk directly over your LAN via Bonjour + Network.framework. There's no server, no account, and nothing to breach. Being on the same Wi-Fi grants nothing on its own.</p></div>
+          <div><h3>No internet relay for sync</h3><p>Peers talk over your LAN via Bonjour and Network.framework. Clipboard sync needs no cloud server or account. Being on the same Wi-Fi grants nothing on its own.</p></div>
         </div>
         <div class="item">
           <div class="ic"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg></div>
@@ -488,11 +491,11 @@
         </div>
         <div class="item">
           <div class="ic"><svg viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></div>
-          <div><h3>Secret guard</h3><p>Likely credentials (keys, cards, tokens) are held back until you explicitly release them, in case an app forgets to flag them as concealed.</p></div>
+          <div><h3>Secret guard</h3><p>Secret guard holds likely credentials (keys, cards, tokens) back from clipboard sync until you release them.</p></div>
         </div>
         <div class="item">
           <div class="ic"><svg viewBox="0 0 24 24"><path d="M6 18 18 6"/><circle cx="7" cy="7" r="3"/><circle cx="17" cy="17" r="3"/></svg></div>
-          <div><h3>Privacy hold &amp; Wi-Fi guard</h3><p>One click (✋) stops anything leaving this Mac: broadcasts, pulls, previews and AI calls. A Wi-Fi network guard confines sync to networks you choose.</p></div>
+          <div><h3>Privacy Hold &amp; Wi-Fi guard</h3><p>Turn on Privacy Hold (✋) before you copy sensitive text. It blocks outgoing clipboard content in peer sync and prevents new clipboard AI actions from starting. A Wi-Fi network guard confines sync to networks you choose.</p></div>
         </div>
         <div class="item">
           <div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
@@ -615,24 +618,24 @@
           <div class="ans">macOS 13 or later on Apple Silicon, and two or more Macs on the same local network. Set the <b>same pairing code</b> under <b>Settings → Security</b> on each Mac. Applying re-keys the connection live, so you do not need to relaunch. Then compare each Mac's fingerprint under <b>Trusted devices</b> on the other Mac and select <b>Trust</b>. Both Macs must approve each other before clipboard data can sync.</div>
         </details>
         <details>
-          <summary>Is it really LAN-only?<span class="pl">+</span></summary>
-          <div class="ans">Yes. Discovery is Bonjour on your local network and connections are PSK-TLS over Apple's Network.framework, infrastructure Wi-Fi only. There is no internet relay, no server, and no account. Nothing to breach and nothing that leaves your network.</div>
+          <summary>Does clipboard sync stay on my local network?<span class="pl">+</span></summary>
+          <div class="ans">Yes. Discovery uses Bonjour on your local network and peer connections use PSK-TLS over Apple’s Network.framework. Sync uses no internet relay or account. Optional AI and app updates are separate from clipboard sync.</div>
         </details>
         <details>
           <summary>Will it sync my passwords?<span class="pl">+</span></summary>
-          <div class="ans">No. Content marked concealed, transient or auto-generated (the <code>nspasteboard.org</code> markers 1Password, Keychain and most managers set) is never synced. A separate <b>secret guard</b> also holds back likely credentials until you release them. This is best-effort: it depends on the source app flagging the copy.</div>
+          <div class="ans">TandemClip skips clips marked concealed, transient or auto-generated by the source app. A separate <b>secret guard</b> can hold likely credentials back from peer sync, but it may miss unmarked secrets. Use Privacy Hold before copying sensitive text, including when clipboard AI is enabled.</div>
         </details>
         <details>
-          <summary>What is the difference between Pause and Privacy hold?<span class="pl">+</span></summary>
-          <div class="ans">Pause takes this Mac out of sync in both directions: nothing you copy leaves, and nothing your other Macs copy arrives. <b>Privacy hold</b> is the narrower one, for when you are about to copy something sensitive. It stops your copies leaving while clips from your other Macs still arrive, and it also stops the AI features. That last part is the one worth knowing: a <i>paused</i> Mac will still send a long copy to your AI endpoint to generate a smart title, and privacy hold is what prevents that. Deleting a clip everywhere still works under privacy hold, since a delete gives nothing away. Both sit together in the menu-bar menu, and privacy hold is also the ✋ in the picker.</div>
+          <summary>What is the difference between Pause and Privacy Hold?<span class="pl">+</span></summary>
+          <div class="ans"><b>Pause</b> stops peer sync in both directions. It does not turn off AI: if Smart Titles is enabled, TandemClip can still send part of a long copy to the configured model. <b>Privacy Hold</b> blocks outgoing clipboard content in peer sync and prevents new clipboard AI actions from starting while still receiving clips from other Macs. It does not cancel AI actions already underway. Delete Everywhere still works. Both controls are in the menu bar; Privacy Hold is also the ✋ in the picker.</div>
         </details>
         <details>
           <summary>How is it different from Universal Clipboard?<span class="pl">+</span></summary>
           <div class="ans">Universal Clipboard requires the same Apple ID and Bluetooth proximity, and is often disabled on managed machines. TandemClip needs neither. It works across Macs on different Apple IDs, syncs files and folders (not just text and images), keeps a searchable history and picker, and never uses Apple's servers.</div>
         </details>
         <details>
-          <summary>Does the AI send my clipboard to the cloud?<span class="pl">+</span></summary>
-          <div class="ans">Only if you choose a hosted model. AI is off by default and bring-your-own. Point it at a local Ollama or LM Studio and everything stays on-device. If you use a remote endpoint, it must be HTTPS. Your API key is stored in the Keychain.</div>
+          <summary>What can optional AI send to a hosted model?<span class="pl">+</span></summary>
+          <div class="ans">AI is off by default. If you enable it and use a hosted endpoint, Clean Up and Summarize send the text you ask them to process. Ask Your Clipboard sends your question plus excerpts from matching or recent clips, which may include text read from images. Smart Titles and Translate Incoming are separate opt-ins that can automatically send text from eligible clips. To keep AI processing on this Mac, use an on-device model such as Ollama or LM Studio and keep any fallback on-device too.</div>
         </details>
         <details>
           <summary>Is it free? How do updates work?<span class="pl">+</span></summary>
@@ -655,12 +658,12 @@
         <h2 class="t-display" style="font-size:clamp(34px,4.4vw,58px);">Copy here. <em>Paste</em> there.</h2>
         <p class="t-body t-mute" style="max-width:460px; margin:14px auto 0;">Install it on each Mac, enter the same pairing code, then compare and approve each other's fingerprints. Your clipboard follows you.</p>
         <div class="row" style="justify-content:center;">
-          <a class="btn btn-primary" href="/TandemClip_0.25.5_aarch64.dmg" download>
+          <a class="btn btn-primary" href="/TandemClip_0.25.6_aarch64.dmg" download>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 12l5 5 5-5"/><path d="M5 21h14"/></svg>
             Download TandemClip
           </a>
         </div>
-        <p class="t-small t-faint" style="margin-top:14px;">Version 0.25.5 · Apple Silicon · Developer&nbsp;ID signed &amp; notarized</p>
+        <p class="t-small t-faint" style="margin-top:14px;">Version 0.25.6 · Apple Silicon · Developer&nbsp;ID signed &amp; notarized</p>
       </div>
     </div>
   </section>
@@ -677,7 +680,7 @@
         <a href="https://github.com/sponsors/anatoliv" target="_blank" rel="noopener noreferrer">Sponsor</a> ·
         <a href="https://ko-fi.com/anatolivishnyakov" target="_blank" rel="noopener noreferrer">Ko-fi</a> ·
         <a href="https://paypal.me/anatolivishnyakov" target="_blank" rel="noopener noreferrer">PayPal</a> ·
-        <a href="/TandemClip_0.25.5_aarch64.dmg" download>Download</a> ·
+        <a href="/TandemClip_0.25.6_aarch64.dmg" download>Download</a> ·
         <a href="/appcast.xml">appcast</a>
       </span>
     </div>

@@ -173,9 +173,9 @@ struct WelcomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Tokens.Space.snug) {
                     step(1, "Ready to pair",
-                         "TandemClip runs at login, keeps a searchable history you open with ⇧⌘V, and holds back anything that looks like a password or key. Pair and approve your Macs to sync text, rich text, and images. Files are off by default; turn them on in Settings ▸ Content when you want them.")
+                         "TandemClip runs at login, keeps a searchable history you open from Clipboard Picker in the menu bar, and holds back anything that looks like a password or key. Pair and approve your Macs to sync text, rich text, and images. Files are off by default; turn them on in Settings ▸ Content when you want them.")
                     step(2, "Pair and approve your Macs",
-                         "Install TandemClip on your other Mac, set the same pairing code on both, then compare and approve each Mac's fingerprint under Trusted devices on the other. Press ⇧⌘V anytime to open the picker and grab a trusted Mac's clipboard.",
+                         "Install TandemClip on your other Mac, set the same pairing code on both, then compare and approve each Mac's fingerprint under Trusted devices on the other. Open Clipboard Picker from the menu bar or press the default ⇧⌘V shortcut to grab a trusted Mac's clipboard.",
                          action: ("Set the pairing code", "Security"))
                     step(3, "Optional network protection",
                          "Restrict sync to your home Wi-Fi so nothing happens on public networks. Trusted devices are required; you can revoke a Mac there without changing the shared code. Secret Guard is already catching passwords and keys for you.",
@@ -452,7 +452,7 @@ struct HelpView: View {
                 HelpMarkdown("""
                 **What it is.** TandemClip keeps the clipboards of your Macs in step. Copy on one, and it's ready to paste on the others a moment later. Everything travels directly over your local network: peers find each other with Bonjour and talk directly; there is no server in the middle.
 
-                **1. Ready to pair.** TandemClip runs at login, keeps a searchable history you open with ⇧⌘V, and holds back anything that looks like a password or key (Secret Guard). After pairing and approval it syncs text, rich text, and images automatically. Files are off by default; enable them under Settings → Content.
+                **1. Ready to pair.** TandemClip runs at login, keeps a searchable history you open from Clipboard Picker in the menu bar, and holds back anything that looks like a password or key (Secret Guard). After pairing and approval it syncs text, rich text, and images automatically. Files are off by default; enable them under Settings → Content.
 
                 **2. Pair and approve your Macs.** Install TandemClip on each Mac and set the same pairing code under Settings → Security. Compare each Mac's fingerprint under Trusted devices on the other Mac, then approve it. The code encrypts the connection; the fingerprint identifies the specific Mac.
 
@@ -463,7 +463,7 @@ struct HelpView: View {
                 **The two things you'll use most:**
 
                 - The **menu-bar icon** shows sync state and holds the quick controls: pause/resume, pull from a peer, privacy hold, Check for Updates, and Getting Started (reopens the welcome guide).
-                - The **clipboard picker** (⇧⌘V) is where everything else lives: your history, search, previews, pins, compose/AI, and per-clip actions.
+                - The **clipboard picker** (default ⇧⌘V) is where everything else lives: your history, search, previews, pins, compose/AI, and per-clip actions.
 
                 Use the sidebar to browse, or search at the top. It matches by meaning as well as words, so “stop sharing my clipboard” finds the Privacy hold.
                 """)
@@ -492,7 +492,7 @@ struct HelpView: View {
                 shortcutGroup("Compose & AI (✎)", [
                     (["⌘", "⏎"], "Use the composed / rewritten text"),
                 ])
-                Text("The picker's hotkey (⇧⌘V) is fixed. Everything else (pause, pull, privacy hold, Check for Updates) lives in the menu-bar menu.")
+                Text("The Picker shortcut defaults to ⇧⌘V. Change, disable or reset it in Settings → General → Picker Shortcut. You can always open Clipboard Picker from the menu bar.")
                     .font(Tokens.FontScale.small).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

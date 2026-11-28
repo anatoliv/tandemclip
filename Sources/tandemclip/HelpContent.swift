@@ -63,16 +63,16 @@ enum HelpCatalog {
         .init(id: "pair", category: "Getting started", title: "Pair your Macs",
               body: "Install TandemClip on each Mac and enter the same pairing code under Settings → Security. Then compare and approve each Mac's fingerprint under Trusted devices on the other Mac. The code encrypts the connection; the fingerprint pins the specific device. Being on the same Wi-Fi grants nothing by itself."),
         .init(id: "first-sync", category: "Getting started", title: "Your first sync",
-              body: "With two paired Macs in Mirror mode, copy some text on one and paste on the other. That's the whole loop. The menu-bar icon shows sync state; the picker (⇧⌘V) shows everything else."),
+              body: "With two paired Macs in Mirror mode, copy some text on one and paste on the other. That's the whole loop. The menu-bar icon shows sync state; the Clipboard Picker shows everything else. Open it from the menu bar or use the default ⇧⌘V shortcut."),
         .init(id: "menu-bar", category: "Getting started", title: "The menu-bar menu",
-              body: "TandemClip has no Dock icon. The menu-bar icon is home base. The icon itself reflects state: syncing normally, a raised hand while privacy hold is on, a warning when paused because the Wi-Fi isn't allowed. Open the menu for the live status and quick controls.\n\nWhat you'll find there:\n- A **status line** with the current state and how many Macs are connected.\n- The **current clipboard**: its kind, size, which Mac it came from, and how long ago.\n- **Pause / Resume** syncing, and **pull a peer's clipboard** on demand.\n- **Privacy Hold**, which stops copies leaving this Mac without pausing sync altogether. It is the same switch as the picker's ✋, so either one moves both.\n- **Reconnect**, to rebuild LAN discovery and connections if sync goes quiet after sleep, a Wi-Fi change, or a long idle.\n- **Copy Pairing Code**, which puts the code on your clipboard to type into another Mac.\n- **Check for Updates…**, Settings, this Help window, and Quit.\n\nThe picker (⇧⌘V) is the other half: history, search, previews, pins, and compose all live there."),
+              body: "TandemClip has no Dock icon. The menu-bar icon is home base. The icon itself reflects state: syncing normally, a raised hand while privacy hold is on, a warning when paused because the Wi-Fi isn't allowed. Open the menu for the live status and quick controls.\n\nWhat you'll find there:\n- A **status line** with the current state and how many Macs are connected.\n- The **current clipboard**: its kind, size, which Mac it came from, and how long ago.\n- **Pause / Resume** syncing, and **pull a peer's clipboard** on demand.\n- **Privacy Hold**, which stops copies leaving this Mac without pausing sync altogether. It is the same switch as the picker's ✋, so either one moves both.\n- **Reconnect**, to rebuild LAN discovery and connections if sync goes quiet after sleep, a Wi-Fi change, or a long idle.\n- **Copy Pairing Code**, which puts the code on your clipboard to type into another Mac.\n- **Check for Updates…**, Settings, this Help window, and Quit.\n\nThe Clipboard Picker is the other half: history, search, previews, pins, and compose all live there. Select it in this menu even if you have turned off its shortcut."),
 
         .init(id: "pause", category: "Getting started", title: "Pause",
               body: "Pause stops syncing in both directions. Nothing you copy leaves this Mac, and nothing your other Macs copy arrives here. The menu-bar icon changes to a pause glyph so the state is visible without opening anything, and the menu item itself flips to **Resume**.\n\nTwo things carry on while paused. Your history keeps filling: TandemClip still records what you copy on this Mac; it simply sends none of it. And the AI features keep running, so a long copy can still be given a smart title, which sends that text to your endpoint. If your reason for pausing is that what you are copying should not leave the Mac, privacy hold is the switch you want. See **Pause or privacy hold?**\n\n**Start paused** (Settings → General) makes this the state at every launch, which suits a Mac you only occasionally want syncing.\n\nExample: pause on a laptop you are about to present from, so nothing you copy appears on the Mac in the other room."),
 
         // MARK: Picker
         .init(id: "picker-open", category: "Clipboard picker", title: "Open & navigate",
-              body: "Press ⇧⌘V anywhere. Arrow keys move the selection, ⏎ uses the selected clip, ⌘1-9 pick by number, ⌘⌫ deletes the selected clip everywhere, and Esc closes (unless pinned). Just start typing to search your clips."),
+              body: "Use your Clipboard Picker shortcut (⇧⌘V by default), or select Clipboard Picker in the TandemClip menu bar. Arrow keys move the selection, ⏎ uses the selected clip, ⌘1-9 pick by number, ⌘⌫ deletes the selected clip everywhere, and Esc closes (unless pinned). Just start typing to search your clips."),
         .init(id: "picker-filter", category: "Clipboard picker", title: "Filter & groups",
               body: "The chips narrow the list to Text, Images, Documents, Audio & Video, or Files. Clips group by the Mac they came from; click a group header (or a Text/Images/… sub-header) to fold it. Fold state is remembered."),
         .init(id: "picker-preview", category: "Clipboard picker", title: "Hover previews",
@@ -111,6 +111,8 @@ enum HelpCatalog {
               body: "Launch at login opens TandemClip automatically. Start paused keeps syncing off after launch until you hit Resume in the menu. Nothing is shared right after boot."),
         .init(id: "general-name", category: "Settings — General", title: "Display name",
               body: "The name your other Macs see for this computer, shown in the picker's group headers, the peer list, and sync history. Two Macs should not share a name."),
+        .init(id: "general-picker-shortcut", category: "Settings — General", title: "Picker shortcut",
+              body: "The default is ⇧⌘V. Open the TandemClip menu bar and choose Settings → General → Picker Shortcut, then select Record and press a key with Command, Option, or Control. Add Shift if you like. Escape cancels. Disable turns the keyboard shortcut off on this Mac, and Reset restores the default. If macOS rejects the new chord, TandemClip keeps the previous working one. Some shortcuts are intercepted before TandemClip can see them; if nothing happens, cancel recording and try a different chord. You can always open Clipboard Picker from the TandemClip menu bar."),
         .init(id: "general-appearance", category: "Settings — General", title: "Appearance (light / dark)",
               body: "Sets how TandemClip looks: **System** follows your Mac's light/dark setting and switches with it; **Light** and **Dark** pin the app to that look no matter what the system does. The change applies instantly to the picker, Settings, and these windows, and is remembered. Default is System."),
         .init(id: "general-diagnostics", category: "Settings — General", title: "Verbose logging",
@@ -198,6 +200,11 @@ enum HelpCatalog {
     /// Release history, newest first. Curated from the shipped versions so
     /// each entry tells you what actually changed and when.
     static let releases: [HelpRelease] = [
+        .init(version: "0.25.6", date: "November 28, 2026",
+              highlight: "Choose your Picker shortcut.",
+              changes: [
+                .init(.added, "Shift-Command-V stays the default. Record, disable or reset the shortcut in Settings → General → Picker Shortcut. The Clipboard Picker is always available from the menu bar."),
+              ]),
         .init(version: "0.25.5", date: "October 6, 2026",
               highlight: "Crash reporting shows when it cannot start.",
               changes: [

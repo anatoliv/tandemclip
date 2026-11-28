@@ -9,6 +9,7 @@ final class MenuBarController: NSObject {
     private let onOpenSettings: () -> Void
     private let onCheckForUpdates: () -> Void
     private let onOpenPicker: () -> Void
+    private let pickerShortcutStatus: () -> PickerShortcutStatus
     private let onOpenAbout: () -> Void
     private let onOpenHelp: () -> Void
     private let onOpenWelcome: () -> Void
@@ -17,6 +18,7 @@ final class MenuBarController: NSObject {
          onOpenSettings: @escaping () -> Void,
          onCheckForUpdates: @escaping () -> Void,
          onOpenPicker: @escaping () -> Void,
+         pickerShortcutStatus: @escaping () -> PickerShortcutStatus,
          onOpenAbout: @escaping () -> Void,
          onOpenHelp: @escaping () -> Void,
          onOpenWelcome: @escaping () -> Void) {
@@ -25,6 +27,7 @@ final class MenuBarController: NSObject {
         self.onOpenSettings = onOpenSettings
         self.onCheckForUpdates = onCheckForUpdates
         self.onOpenPicker = onOpenPicker
+        self.pickerShortcutStatus = pickerShortcutStatus
         self.onOpenAbout = onOpenAbout
         self.onOpenHelp = onOpenHelp
         self.onOpenWelcome = onOpenWelcome
@@ -109,12 +112,10 @@ final class MenuBarController: NSObject {
             }
         }
 
-        // Clipboard picker (⇧⌘V) — the visual browser.
+        // Carbon owns the shortcut; the menu item only names it and stays
+        // clickable even when keyboard launch is disabled or unavailable.
         menu.addItem(.separator())
-        let pick = NSMenuItem(title: "Clipboard Picker…", action: #selector(openPicker), keyEquivalent: "v")
-        pick.keyEquivalentModifierMask = [.command, .shift]
-        pick.target = self
-        menu.addItem(pick)
+        menu.addItem(Self.pickerItem(status: pickerShortcutStatus(), target: self, action: #selector(openPicker)))
 
         // Mode toggle — the current mode reads in the item title without
         // opening the submenu. (History browsing lives in the picker; the old
@@ -150,6 +151,12 @@ final class MenuBarController: NSObject {
         menu.addItem(action: "Quit TandemClip", selector: #selector(quit), target: self, key: "q")
 
         statusItem.menu = menu
+    }
+
+    static func pickerItem(status: PickerShortcutStatus, target: AnyObject, action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: status.menuTitle, action: action, keyEquivalent: "")
+        item.target = target
+        return item
     }
 
     private func peerLabel(_ clip: PeerClip) -> String {

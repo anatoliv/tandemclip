@@ -5,10 +5,13 @@ final class AppController: NSObject, NSApplicationDelegate {
     private let config = Config()
     private lazy var engine = SyncEngine(config: config)
     private var menuBar: MenuBarController?
-    private lazy var settingsWindow = SettingsWindowController(config: config, engine: engine)
+    private lazy var settingsWindow = SettingsWindowController(config: config, engine: engine,
+                                                               pickerShortcut: pickerShortcut)
     private lazy var picker = ClipboardPickerController(config: config, engine: engine)
     private let infoWindows = InfoWindowController()
-    private var hotKey: GlobalHotKey?
+    private lazy var pickerShortcut = PickerShortcutController(defaults: .standard,
+        register: { chord, action in GlobalHotKey(chord: chord, action: action) },
+        onOpen: { [weak self] in self?.picker.toggle() })
     private let updater = Updater()
     private lazy var servicesProvider = ServicesProvider(engine: engine)
 
@@ -29,8 +32,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         LaunchAtLogin.set(config.launchAtLogin)
         engine.networkAllowed = { [config] in NetworkGuard.syncAllowed(config) }
 
-        // Global hotkey (⇧⌘V) to summon the clipboard picker.
-        hotKey = GlobalHotKey { [weak self] in self?.picker.toggle() }
+        pickerShortcut.start()
 
         // Services menu: "Send to TandemClip" for selected text/files anywhere.
         NSApp.servicesProvider = servicesProvider
@@ -45,10 +47,12 @@ final class AppController: NSObject, NSApplicationDelegate {
             onOpenSettings: { [weak self] in self?.settingsWindow.show() },
             onCheckForUpdates: { [weak self] in self?.updater.checkForUpdates() },
             onOpenPicker: { [weak self] in self?.picker.show() },
+            pickerShortcutStatus: { [weak self] in self?.pickerShortcut.status ?? .disabled },
             onOpenAbout: { [weak self] in self?.infoWindows.showAbout() },
             onOpenHelp: { [weak self] in self?.infoWindows.showHelp() },
             onOpenWelcome: { [weak self] in self?.showWelcome() })
         self.menuBar = menuBar
+        pickerShortcut.onStatusChange = { [weak menuBar] in menuBar?.refresh() }
         engine.onStatusChange = { [weak self, weak menuBar] in
             menuBar?.refresh()
             self?.picker.refreshIfVisible()   // live-update the picker if open
@@ -90,6 +94,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        pickerShortcut.stop()
         // Purge transient staging (drag-out, AirDrop, previews, promise drops)
         // on quit — belt-and-suspenders alongside their hourly sweeps.
         let fm = FileManager.default
