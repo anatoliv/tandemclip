@@ -14,13 +14,16 @@ enum AirDropPayload {
         var urls: [URL] = []
 
         if !item.snapshot.files.isEmpty {
+            var used = Set<String>()
             for f in item.snapshot.files {
-                // Same basename defusing as writeReceivedFiles: names are
-                // peer-controlled.
-                let base = (f.name as NSString).lastPathComponent
-                let safe = (base.isEmpty || base == "." || base == "..") ? "file" : base
+                // Same handling as writeReceivedFiles: names are peer-controlled,
+                // and the bytes may be too, so they leave quarantined.
+                let safe = PeerFileName.unique(PeerFileName.safeBasename(f.name), avoiding: &used)
                 let dest = dir.appendingPathComponent(safe)
-                if (try? f.data.write(to: dest, options: [.atomic])) != nil { urls.append(dest) }
+                if (try? f.data.write(to: dest, options: [.atomic])) != nil {
+                    PeerFileName.markQuarantined(dest)
+                    urls.append(dest)
+                }
             }
         } else if let png = item.snapshot.parts[.png] ?? item.snapshot.parts[.tiff] {
             let dest = dir.appendingPathComponent("\(fileStem(for: item)).png")
@@ -98,6 +101,7 @@ enum DragOutStager {
 /// transfer finishes (deleting too early aborts the send), then cleans up.
 /// Stale staging dirs (a cancelled sheet fires no delegate callback) are swept
 /// on each new share.
+@MainActor
 final class AirDropper: NSObject, NSSharingServiceDelegate {
     static let shared = AirDropper()
 

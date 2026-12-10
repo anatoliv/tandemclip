@@ -12,8 +12,12 @@ import Darwin
 ///    secrets as un-syncable.
 ///  - `write(_:)` records the resulting changeCount so applying a *remote* clip
 ///    doesn't bounce back out as a new local copy (echo-loop prevention).
+@MainActor
 final class ClipboardWatcher {
     private let pasteboard = NSPasteboard.general
+    /// The pasteboard's current change count: lets the engine tell whether the
+    /// clipboard still holds what it last captured or applied.
+    var changeCount: Int { pasteboard.changeCount }
     private var lastChangeCount: Int
     private var timer: Timer?
 
@@ -38,7 +42,7 @@ final class ClipboardWatcher {
 
     func start() {
         timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-            self?.poll()
+            MainActor.assumeIsolated { self?.poll() }
         }
     }
 
@@ -128,14 +132,17 @@ final class ClipboardWatcher {
     /// files to disk, puts their URLs on the pasteboard, and returns those URLs.
     @discardableResult
     private func put(_ snapshot: ClipSnapshot) -> [URL] {
-        pasteboard.clearContents()
         if !snapshot.files.isEmpty {
             // Materialize received files to disk and put file URLs on the
-            // pasteboard so paste works in Finder and apps.
+            // pasteboard so paste works in Finder and apps. Write first: if no
+            // file could be written, leave the current clipboard alone.
             let urls = writeReceivedFiles(snapshot)
-            if !urls.isEmpty { pasteboard.writeObjects(urls as [NSURL]) }
+            guard !urls.isEmpty else { return [] }
+            pasteboard.clearContents()
+            pasteboard.writeObjects(urls as [NSURL])
             return urls
         }
+        pasteboard.clearContents()
         for (kind, data) in snapshot.parts {
             if kind == .text, let s = String(data: data, encoding: .utf8) {
                 pasteboard.setString(s, forType: .string)
@@ -161,16 +168,15 @@ final class ClipboardWatcher {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         var urls: [URL] = []
+        var used = Set<String>()
         for f in snapshot.files {
-            // Strip any directory components (defuses "../" traversal and absolute
-            // paths), then reject the pathological basenames "", ".", and ".."
-            // which would otherwise resolve `dest` to the clip dir or its parent.
-            let base = (f.name as NSString).lastPathComponent
-            let safe = (base.isEmpty || base == "." || base == "..") ? "file" : base
+            // Basename only (defuses "../" traversal), and distinct within the
+            // clip so two files called report.pdf don't overwrite each other.
+            let safe = PeerFileName.unique(PeerFileName.safeBasename(f.name), avoiding: &used)
             let dest = dir.appendingPathComponent(safe)
             if (try? f.data.write(to: dest, options: [.atomic])) != nil {
                 try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dest.path)
-                markQuarantined(dest)
+                PeerFileName.markQuarantined(dest)
                 urls.append(dest)
             }
         }
@@ -247,12 +253,6 @@ final class ClipboardWatcher {
         return total
     }
 
-    private func markQuarantined(_ url: URL) {
-        let value = "0081;00000000;TandemClip;\0"
-        value.withCString { ptr in
-            _ = setxattr(url.path, "com.apple.quarantine", ptr, strlen(ptr), 0, 0)
-        }
-    }
 
     /// Read file URLs into `ClipFile`s (transfer-by-content). Folders are sent
     /// as zip archives; anything that would push the running byte total past
@@ -327,5 +327,41 @@ final class ClipboardWatcher {
 
     static func hash(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Naming and marking of peer-supplied files written to disk. Names are
+/// attacker-controlled once any trusted Mac is compromised.
+enum PeerFileName {
+    /// Strip directory components (defuses "../" traversal and absolute
+    /// paths) and reject the basenames "", "." and "..", which would resolve
+    /// to the folder itself or its parent.
+    static func safeBasename(_ name: String) -> String {
+        let base = (name as NSString).lastPathComponent
+        return (base.isEmpty || base == "." || base == "..") ? "file" : base
+    }
+
+    /// `name`, or `name 2.ext`, `name 3.ext`… so names within one clip are
+    /// distinct (case-insensitively, as APFS compares them).
+    static func unique(_ name: String, avoiding used: inout Set<String>) -> String {
+        var candidate = name
+        var n = 2
+        while used.contains(candidate.lowercased()) {
+            let stem = (name as NSString).deletingPathExtension
+            let ext = (name as NSString).pathExtension
+            candidate = ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)"
+            n += 1
+        }
+        used.insert(candidate.lowercased())
+        return candidate
+    }
+
+    /// Set com.apple.quarantine so Gatekeeper checks the file when it's opened,
+    /// as it does for downloads.
+    static func markQuarantined(_ url: URL) {
+        let value = "0081;00000000;TandemClip;\0"
+        value.withCString { ptr in
+            _ = setxattr(url.path, "com.apple.quarantine", ptr, strlen(ptr), 0, 0)
+        }
     }
 }

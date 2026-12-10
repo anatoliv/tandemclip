@@ -6,6 +6,44 @@ All notable changes to TandemClip are documented here. The format is based on
 
 ## Unreleased
 
+## [0.25.7] · 2026-12-09
+- Security: a Mac in your mesh can no longer make TandemClip delete files
+  outside its own received-files folder. Every clip hash from another Mac must
+  be a SHA-256 digest, and clips are stored under the hash of their actual
+  content, so one Mac can't overwrite another clip in your history or pins.
+- Security: a clip that Secret guard holds back is no longer sent to your AI
+  endpoint for a smart title, and text that looks like a credential, anywhere
+  in what would be sent, is left out of Ask, Summarize, translations and titles.
+- Security: a device on your network can no longer stop your Macs from
+  reconnecting by holding connections open. Connections that aren't from a
+  trusted Mac share a few slots, the oldest gives way to a new one, connections
+  that don't prove their identity within 15 seconds are closed, and until a Mac
+  is trusted it can only send small messages. Fake TandemClip adverts on the
+  network get only a few connection attempts, and your trusted Macs always come
+  first.
+- Security: the ChatGPT sign-in listener accepts connections from this Mac only,
+  ignores requests that aren't the sign-in redirect, escapes what it shows, and
+  gives up after five minutes if the browser tab is closed.
+- Security: files from other Macs keep the quarantine flag when you save them to
+  Downloads, AirDrop them or drag them out, so Gatekeeper still checks them.
+  Hover previews no longer use the sender's file name on disk.
+- Security: plain-HTTP AI endpoints are accepted only for local addresses written
+  as IP addresses (or `localhost` and `.local` names), not for any hostname that
+  starts with `10.` or `192.168.`. Supporter links open only over HTTPS.
+- Very large relayed clips and pins, and large text sent from the Services
+  menu, are now split into pieces instead of dropping the connection. Relays and
+  pins up to 10 MB still go in one piece, so Macs that haven't updated yet keep
+  receiving them. Updated Macs with different maximum clip sizes stay connected.
+- While two Macs are still being approved on one side only, their connection
+  no longer drops every time one of them copies something large.
+- A pull or a released Secret guard clip sent more than 10 minutes after the
+  copy is no longer dropped by the receiving Mac.
+- Deleting a clip no longer empties a clipboard that has since moved on (for
+  example to a password manager entry TandemClip doesn't capture).
+- Two files with the same name in one clip are both kept.
+- An unreadable pins file is set aside instead of being overwritten with an
+  empty list.
+
 ## [0.25.6] · 2026-11-28
 - Choose the Clipboard Picker shortcut in Settings → General → Picker
   Shortcut. Shift-Command-V remains the default. You can record another

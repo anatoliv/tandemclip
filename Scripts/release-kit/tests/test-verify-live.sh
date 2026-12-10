@@ -53,7 +53,8 @@ s.serve_forever()
 PY
 python3 "$WORK/server.py" "$WORK" >"$WORK/port" 2>/dev/null &
 SERVER=$!
-for _ in $(seq 50); do [ -s "$WORK/port" ] && break; sleep 0.1; done
+# Up to 30 s: Python's start-up on a loaded machine takes seconds; a ready server ends it.
+end=$((SECONDS + 30)); until [ -s "$WORK/port" ] || [ "$SECONDS" -ge "$end" ]; do sleep 0.1; done
 PORT="$(head -1 "$WORK/port")"; [ -n "$PORT" ] || { echo "FAIL  local server did not start"; exit 1; }
 U="http://127.0.0.1:$PORT"
 H=Strict-Transport-Security

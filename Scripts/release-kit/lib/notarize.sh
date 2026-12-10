@@ -64,7 +64,7 @@ rk_notarize() {
     "$clock" -k "$kill_after" "$secs" xcrun notarytool submit "$file" \
       --keychain-profile "$profile" --wait --timeout "$wait" --output-format json >"$out" || rc=$?
     # "status<TAB>id<TAB>message" from the last JSON object with a status, or empty.
-    verdict="$(python3 -c '
+    verdict="$(python3 -I -c '
 import json, sys
 text = open(sys.argv[1], errors="replace").read()
 for chunk in [text] + text.splitlines()[::-1]:

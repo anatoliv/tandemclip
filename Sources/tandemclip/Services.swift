@@ -5,6 +5,7 @@ import AppKit
 /// selected text and files — share-from-anywhere without an app-extension
 /// target. Registered via NSServices in Info.plist; routed here through
 /// NSApp.servicesProvider.
+@MainActor
 final class ServicesProvider: NSObject {
     private let engine: SyncEngine
 

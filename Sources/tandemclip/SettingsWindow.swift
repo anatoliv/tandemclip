@@ -4,6 +4,7 @@ import Carbon.HIToolbox
 
 /// Observable bridge over `Config`: each property mirrors a setting and writes
 /// back through on change (persisting to UserDefaults + posting Config.didChange).
+@MainActor
 final class SettingsModel: ObservableObject {
     let config: Config
     let engine: SyncEngine
@@ -115,7 +116,7 @@ final class SettingsModel: ObservableObject {
     private func forcedClient() -> AIClient? {
         if aiAuthMode == .codexOAuth {
             guard !aiModel.isEmpty else {
-                aiProbe = (false, "Enter a model (e.g. gpt-5.4-mini) first.")
+                aiProbe = (false, "Enter a model (e.g. gpt-5.5) first.")
                 return nil
             }
             return AIClient(endpoint: CodexOAuth.codexResponsesURL, model: aiModel, auth: .codexOAuth)
@@ -274,6 +275,7 @@ final class SettingsModel: ObservableObject {
 }
 
 /// Presents the SwiftUI settings in a window from the menu-bar-only app.
+@MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let model: SettingsModel
@@ -703,7 +705,7 @@ struct SettingsView: View {
                     // The endpoint is fixed (Codex backend) and there's no API
                     // key — the user signs in instead. Only the model is free.
                     chatGPTSignInRow
-                    TextField("Model", text: $model.aiModel, prompt: Text("e.g. gpt-5.4-mini"))
+                    TextField("Model", text: $model.aiModel, prompt: Text("e.g. gpt-5.5"))
                         .autocorrectionDisabled()
                 } else {
                     TextField("Endpoint URL", text: $model.aiEndpoint,
@@ -1105,13 +1107,13 @@ private struct PickerShortcutRecorder: NSViewRepresentable {
             if let window {
                 keyWindowObserver = NotificationCenter.default.addObserver(
                     forName: NSWindow.didResignKeyNotification, object: window, queue: .main
-                ) { [weak self] _ in self?.endCapture() }
+                ) { [weak self] _ in MainActor.assumeIsolated { self?.endCapture() } }
             } else {
                 endCapture()
             }
         }
 
-        deinit {
+        isolated deinit {
             if let keyWindowObserver { NotificationCenter.default.removeObserver(keyWindowObserver) }
         }
 

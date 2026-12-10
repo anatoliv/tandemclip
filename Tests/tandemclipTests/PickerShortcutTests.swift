@@ -34,7 +34,7 @@ final class PickerShortcutTests: XCTestCase {
     private func prefs() -> UserDefaults {
         let suite = "PickerShortcutTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         return defaults
     }
 
@@ -181,6 +181,7 @@ final class PickerShortcutTests: XCTestCase {
         XCTAssertTrue(registry.actions.isEmpty)
     }
 
+    @MainActor
     func testMenuRemainsEnabledClickableWithNoSecondKeyboardBinding() {
         final class Target: NSObject {
             var count = 0

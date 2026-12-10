@@ -3,6 +3,7 @@ import CryptoKit
 import Network
 @testable import tandemclip
 
+@MainActor
 final class SecurityTests: XCTestCase {
     func testPairingCodeValidationRequiresGeneratedStrengthAndAlphabet() {
         XCTAssertTrue(Config.isAcceptablePairingCode("ABCD-EFGH-JKLM"))
@@ -170,15 +171,27 @@ final class SecurityTests: XCTestCase {
         serverReady.expectedFulfillmentCount = 2
         let clientReady = expectation(description: "client exporters")
         clientReady.expectedFulfillmentCount = 2
-        var accepted: [NWConnection] = []
-        var serverBindings: [Data] = []
-        var clientBindings: [Data] = []
+        final class Collector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var accepted: [NWConnection] = []
+            private var serverBindings: [Data] = []
+            private var clientBindings: [Data] = []
+
+            func addAccepted(_ c: NWConnection) { lock.withLock { accepted.append(c) } }
+            func addServerBinding(_ d: Data) { lock.withLock { serverBindings.append(d) } }
+            func addClientBinding(_ d: Data) { lock.withLock { clientBindings.append(d) } }
+            func cancelAccepted() { lock.withLock { accepted }.forEach { $0.cancel() } }
+            func snapshot() -> (server: [Data], client: [Data]) {
+                lock.withLock { (serverBindings, clientBindings) }
+            }
+        }
+        let collector = Collector()
         listener.newConnectionHandler = { connection in
-            accepted.append(connection)
+            collector.addAccepted(connection)
             connection.stateUpdateHandler = { state in
                 if case .ready = state {
                     if let binding = Transport.channelBinding(on: connection) {
-                        serverBindings.append(binding)
+                        collector.addServerBinding(binding)
                     }
                     serverReady.fulfill()
                 }
@@ -189,7 +202,7 @@ final class SecurityTests: XCTestCase {
             if case .ready = state { listenerReady.fulfill() }
         }
         listener.start(queue: queue)
-        defer { listener.cancel(); accepted.forEach { $0.cancel() } }
+        defer { listener.cancel(); collector.cancelAccepted() }
         wait(for: [listenerReady], timeout: 10)
         let port = try XCTUnwrap(listener.port)
 
@@ -202,7 +215,7 @@ final class SecurityTests: XCTestCase {
             connection.stateUpdateHandler = { state in
                 if case .ready = state {
                     if let binding = Transport.channelBinding(on: connection) {
-                        clientBindings.append(binding)
+                        collector.addClientBinding(binding)
                     }
                     clientReady.fulfill()
                 }
@@ -210,10 +223,11 @@ final class SecurityTests: XCTestCase {
             connection.start(queue: queue)
         }
         wait(for: [serverReady, clientReady], timeout: 10)
-        XCTAssertEqual(serverBindings.count, 2)
-        XCTAssertEqual(clientBindings.count, 2)
-        XCTAssertEqual(Set(serverBindings), Set(clientBindings))
-        XCTAssertEqual(Set(serverBindings).count, 2)
+        let bindings = collector.snapshot()
+        XCTAssertEqual(bindings.server.count, 2)
+        XCTAssertEqual(bindings.client.count, 2)
+        XCTAssertEqual(Set(bindings.server), Set(bindings.client))
+        XCTAssertEqual(Set(bindings.server).count, 2)
     }
 
     func testChangedKeyNeedsExplicitReplacement() {

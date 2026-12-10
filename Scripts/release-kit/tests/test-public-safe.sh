@@ -68,6 +68,14 @@ out="$(L --root "$T")"; rc=$?
 [ "$rc" = 0 ] && grep -q "public mirror guard: clean (the whole tree)" <<<"$out" \
   && ok "a clean tree passes, so both blocks were found and ran" || bad "a clean tree did not pass. Got: $out"
 
+# A module of the same name in the working directory is never imported: the module runs
+# python3 -I. The planted unicodedata.py marks its import and stops.
+mkdir -p "$WORK/planted"
+printf 'import os\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), "imported"), "w").close()\nraise SystemExit("planted module was imported")\n' >"$WORK/planted/unicodedata.py"
+out="$(cd "$WORK/planted" && L --root "$T")"; rc=$?
+[ "$rc" = 0 ] && grep -q "public mirror guard: clean (the whole tree)" <<<"$out" && [ ! -e "$WORK/planted/imported" ] \
+  && ok "a unicodedata.py in the working directory is not imported" || bad "a planted unicodedata.py was imported (rc=$rc). Got: $out"
+
 printf 'HOST=${HOST:-%s-01}\n' "$word" >"$T/scripts/probe.sh"
 out="$(L --root "$T")"; rc=$?
 [ "$rc" = 1 ] && grep -q "^scripts/probe.sh:1:" <<<"$out" \

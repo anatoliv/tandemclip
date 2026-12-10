@@ -1,6 +1,7 @@
 import XCTest
 @testable import tandemclip
 
+@MainActor
 final class PickerGroupingTests: XCTestCase {
     private func makeModel() -> PickerModel {
         PickerModel(onPickHistory: { _ in }, onPullPeer: { _ in }, onDropFiles: { _ in },

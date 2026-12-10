@@ -55,6 +55,7 @@ enum HelpDeepLink {
 }
 
 /// Hosts the About and Help windows for the menu-bar-only app.
+@MainActor
 final class InfoWindowController {
     private var aboutWindow: NSWindow?
     private var helpWindow: NSWindow?

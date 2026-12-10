@@ -6,11 +6,43 @@ import CoreLocation
 /// in the allowlist.
 ///
 /// Caveat: on macOS 14+, reading the SSID requires Location authorization. If we
-/// can't read it (no permission, or wired/VPN), we **fail open** (allow) and log
-/// a warning rather than silently killing sync — the Settings window surfaces
-/// that Location is needed to actually enforce this.
+/// can't read it (no permission, or wired/VPN), sync **pauses** (fails closed)
+/// unless the user turned on "allow when the network can't be read"
+/// (`wifiFailOpen`). The Settings window surfaces that Location is needed.
 enum NetworkGuard {
+    /// The SSID read is cached briefly: it's consulted on every inbound
+    /// message and menu rebuild, and the fallback spawns `ipconfig`, which
+    /// must not run synchronously on the main thread each time.
+    static let ssidCacheTTL: Double = 5
+    nonisolated(unsafe) private static var ssidCache: (value: String?, at: Double)?
+    private static let ssidCacheLock = NSLock()
+
     static func currentSSID() -> String? {
+        cachedSSID(now: Date().timeIntervalSince1970, read: readSSID)
+    }
+
+    /// Return the cached SSID if it's younger than `ssidCacheTTL`, else call
+    /// `read` and cache the result (nil included).
+    static func cachedSSID(now: Double, read: () -> String?) -> String? {
+        ssidCacheLock.lock()
+        if let c = ssidCache, now - c.at < ssidCacheTTL, now >= c.at {
+            ssidCacheLock.unlock()
+            return c.value
+        }
+        ssidCacheLock.unlock()
+        let value = read()
+        ssidCacheLock.lock()
+        ssidCache = (value, now)
+        ssidCacheLock.unlock()
+        return value
+    }
+
+    /// Forget the cached SSID (network path changed, or a test).
+    static func invalidateSSIDCache() {
+        ssidCacheLock.lock(); ssidCache = nil; ssidCacheLock.unlock()
+    }
+
+    private static func readSSID() -> String? {
         // Primary: CoreWLAN (needs Location auth on modern macOS).
         if let s = CWWiFiClient.shared().interface()?.ssid(), !s.isEmpty { return s }
         // Fallback that does NOT need Location: parse `ipconfig getsummary`.
@@ -77,10 +109,11 @@ enum NetworkGuard {
 /// Requests + tracks Location authorization so CoreWLAN can return the SSID.
 /// macOS gates `ssid()` behind Location; without this the name reads as nil and
 /// "Add current network" silently does nothing.
-final class LocationAuthorizer: NSObject, CLLocationManagerDelegate {
+final class LocationAuthorizer: NSObject, CLLocationManagerDelegate, @unchecked Sendable {
     static let shared = LocationAuthorizer()
     private let manager = CLLocationManager()
-    private var pending: [(Bool) -> Void] = []
+    private let lock = NSLock()
+    private var pending: [@Sendable (Bool) -> Void] = []
 
     override init() {
         super.init()
@@ -91,12 +124,14 @@ final class LocationAuthorizer: NSObject, CLLocationManagerDelegate {
 
     /// Ensure we're authorized, prompting once if undetermined, then call back on
     /// the main thread with the result.
-    func ensureAuthorized(_ completion: @escaping (Bool) -> Void) {
+    func ensureAuthorized(_ completion: @escaping @Sendable (Bool) -> Void) {
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorized:
             completion(true)
         case .notDetermined:
+            lock.lock()
             pending.append(completion)
+            lock.unlock()
             manager.requestWhenInUseAuthorization()
         default:
             completion(false)
@@ -107,7 +142,10 @@ final class LocationAuthorizer: NSObject, CLLocationManagerDelegate {
         guard manager.authorizationStatus != .notDetermined else { return }
         let ok = manager.authorizationStatus == .authorizedAlways
             || manager.authorizationStatus == .authorized
-        let waiters = pending; pending = []
+        lock.lock()
+        let waiters = pending
+        pending = []
+        lock.unlock()
         DispatchQueue.main.async { waiters.forEach { $0(ok) } }
     }
 }

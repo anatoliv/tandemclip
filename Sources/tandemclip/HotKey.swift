@@ -8,28 +8,43 @@ final class GlobalHotKey: PickerShortcutRegistration {
     private var ref: EventHotKeyRef?
     private let id: UInt32
 
-    private static var handlers: [UInt32: () -> Void] = [:]
-    private static var nextID: UInt32 = 1
-    private static var installed = false
+    private final class Registry: @unchecked Sendable {
+        let lock = NSLock()
+        var handlers: [UInt32: () -> Void] = [:]
+        var nextID: UInt32 = 1
+        var installed = false
+    }
+    private static let registry = Registry()
 
     init?(chord: PickerShortcut, action: @escaping () -> Void) {
         guard Self.installHandlerOnce() else { return nil }
-        id = Self.nextID
-        Self.nextID += 1
+        Self.registry.lock.lock()
+        id = Self.registry.nextID
+        Self.registry.nextID += 1
+        Self.registry.lock.unlock()
         let hotKey = EventHotKeyID(signature: Self.signature, id: id)
         let status = RegisterEventHotKey(chord.keyCode, chord.modifiers, hotKey,
                                          GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &ref)
         guard status == noErr, ref != nil else { return nil }
-        Self.handlers[id] = action
+        Self.registry.lock.lock()
+        Self.registry.handlers[id] = action
+        Self.registry.lock.unlock()
     }
 
     deinit {
-        Self.handlers[id] = nil
+        Self.registry.lock.lock()
+        Self.registry.handlers[id] = nil
+        Self.registry.lock.unlock()
         if let ref { UnregisterEventHotKey(ref) }
     }
 
     private static func installHandlerOnce() -> Bool {
-        if installed { return true }
+        registry.lock.lock()
+        if registry.installed {
+            registry.lock.unlock()
+            return true
+        }
+        registry.lock.unlock()
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
                                  eventKind: UInt32(kEventHotKeyPressed))
         let result = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ -> OSStatus in
@@ -41,10 +56,18 @@ final class GlobalHotKey: PickerShortcutRegistration {
                 return OSStatus(eventNotHandledErr)
             }
             let id = hotKey.id
-            DispatchQueue.main.async { GlobalHotKey.handlers[id]?() }
+            DispatchQueue.main.async {
+                GlobalHotKey.registry.lock.lock()
+                let handler = GlobalHotKey.registry.handlers[id]
+                GlobalHotKey.registry.lock.unlock()
+                handler?()
+            }
             return noErr
         }, 1, &spec, nil, nil)
-        installed = result == noErr
+        registry.lock.lock()
+        registry.installed = result == noErr
+        let installed = registry.installed
+        registry.lock.unlock()
         return installed
     }
 }

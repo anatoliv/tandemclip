@@ -292,12 +292,15 @@ enum CodexOAuth {
 /// Nonisolated + lock-guarded because it's read from `AIClient.fromConfig`
 /// (any thread) and the streaming Task, and written from the main actor.
 enum CodexDegradation {
-    private static let lock = NSLock()
-    private static var _degraded = false
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var degraded = false
+    }
+    private static let state = State()
 
     static var isDegraded: Bool {
-        get { lock.lock(); defer { lock.unlock() }; return _degraded }
-        set { lock.lock(); _degraded = newValue; lock.unlock() }
+        get { state.lock.lock(); defer { state.lock.unlock() }; return state.degraded }
+        set { state.lock.lock(); state.degraded = newValue; state.lock.unlock() }
     }
 }
 

@@ -10,19 +10,35 @@ import Vision
 /// Keyed by content hash, so re-copies and cross-Mac duplicates share entries.
 /// Indexing runs on a background queue; `onUpdate` fires on the main thread
 /// when new results land so the picker can refresh live.
-final class ClipIndex {
+final class ClipIndex: @unchecked Sendable {
     static let shared = ClipIndex()
 
     /// Fired on main when embeddings/OCR for some clip finished.
-    var onUpdate: (() -> Void)?
+    var onUpdate: (() -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _onUpdate }
+        set { lock.lock(); _onUpdate = newValue; lock.unlock() }
+    }
 
     private let queue = DispatchQueue(label: "tandemclip.clipindex", qos: .utility)
     private let lock = NSLock()
+    private var _onUpdate: (() -> Void)?
     private var vectors: [String: [[Double]]] = [:]
     private var ocrTexts: [String: String] = [:]
     private var indexed: Set<String> = []        // hashes fully processed
     private var inFlight: Set<String> = []
-    private lazy var embedding: NLEmbedding? = NLEmbedding.sentenceEmbedding(for: .english)
+    private var embeddingLoaded = false
+    private var _embedding: NLEmbedding?
+
+    private func loadEmbedding() -> NLEmbedding? {
+        lock.lock()
+        if !embeddingLoaded {
+            _embedding = NLEmbedding.sentenceEmbedding(for: .english)
+            embeddingLoaded = true
+        }
+        let emb = _embedding
+        lock.unlock()
+        return emb
+    }
 
     // MARK: - Indexing
 
@@ -63,7 +79,8 @@ final class ClipIndex {
                     .map(String.init).filter { $0.count > 8 })
             }
         }
-        let vecs = texts.prefix(12).compactMap { embedding?.vector(for: String($0)) }
+        let emb = loadEmbedding()
+        let vecs = texts.prefix(12).compactMap { emb?.vector(for: String($0)) }
 
         lock.lock()
         vectors[item.hash] = vecs
@@ -104,7 +121,7 @@ final class ClipIndex {
 
     private func scored(_ query: String) -> [(hash: String, score: Double)] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard q.count >= 3, let qv = embedding?.vector(for: q.lowercased()) else { return [] }
+        guard q.count >= 3, let qv = loadEmbedding()?.vector(for: q.lowercased()) else { return [] }
         lock.lock(); let snapshot = vectors; lock.unlock()
         return snapshot.compactMap { hash, vecs in
             guard let best = vecs.map({ HelpSearchModel.cosine(qv, $0) }).max() else { return nil }

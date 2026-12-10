@@ -16,6 +16,7 @@ final class PickerPanel: NSPanel {
 
 // MARK: - Controller
 
+@MainActor
 final class ClipboardPickerController {
     private let config: Config
     private let engine: SyncEngine
@@ -81,8 +82,10 @@ final class ClipboardPickerController {
             NotificationCenter.default.addObserver(
                 forName: NSWindow.didResignKeyNotification, object: p, queue: .main
             ) { [weak self] _ in
-                guard let self, self.model?.pinned != true else { return }
-                self.hide()
+                MainActor.assumeIsolated {
+                    guard let self, self.model?.pinned != true else { return }
+                    self.hide()
+                }
             }
             panel = p
         }
@@ -212,17 +215,24 @@ final class ClipboardPickerController {
         // answer ONLY from them — a retrieval-grounded Ask pane.
         m.makeAskStream = { [weak self] question in
             guard let self, let client = AIClient.fromConfig(self.config) else { return nil }
+            // Never hand the endpoint a clip Secret guard holds or would flag.
+            let eligible = self.engine.history.filter { self.engine.isAIContextEligible($0) }
             var items = ClipIndex.shared.topMatches(for: question, limit: 5)
-                .compactMap { match in self.engine.history.first { $0.hash == match.hash } }
+                .compactMap { match in eligible.first { $0.hash == match.hash } }
             if items.count < 3 {
-                for it in self.engine.history.prefix(6)
+                for it in eligible.prefix(6)
                 where !items.contains(where: { $0.hash == it.hash }) { items.append(it) }
                 items = Array(items.prefix(6))
             }
-            guard !items.isEmpty else { return nil }
-            let context = items.enumerated().map { i, it -> String in
+            // Image clips contribute their OCR text, which gets the same check.
+            let bodies = items.compactMap { it -> (HistoryItem, String)? in
                 let body = it.snapshot.plainText ?? ClipIndex.shared.ocrText(for: it.hash) ?? it.label
-                return "[\(i + 1)] from \(it.source): \(String(body.prefix(1500)))"
+                return self.engine.isAIEligibleText(body) ? (it, body) : nil
+            }
+            items = bodies.map(\.0)
+            guard !items.isEmpty else { return nil }
+            let context = bodies.enumerated().map { i, entry -> String in
+                "[\(i + 1)] from \(entry.0.source): \(String(entry.1.prefix(1500)))"
             }.joined(separator: "\n\n")
             let system = """
                 You answer questions using ONLY the user's clipboard clips \
@@ -239,6 +249,7 @@ final class ClipboardPickerController {
 
         // Preview-card summaries ride the Summarize preset (no auto-tone or
         // changelog — a summary is an annotation, not a rewrite).
+        m.isAIEligible = { [weak self] item in self?.engine.isAIContextEligible(item) ?? false }
         m.makeSummaryStream = { [weak self] text in
             guard let self, let client = AIClient.fromConfig(self.config) else { return nil }
             let prompt = self.config.aiPresets.first { $0.id == "summarize" }?.prompt

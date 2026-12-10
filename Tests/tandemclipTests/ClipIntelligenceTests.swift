@@ -2,6 +2,7 @@ import XCTest
 import AppKit
 @testable import tandemclip
 
+@MainActor
 final class ClipIntelligenceTests: XCTestCase {
     private func textItem(_ text: String, label: String? = nil) -> HistoryItem {
         let snap = ClipSnapshot(parts: [.text: Data(text.utf8)])

@@ -218,6 +218,62 @@ _nl_sleep() {   # $1 = seconds
   return 0
 }
 
+# A trapped signal that arrives while the wait runs a foreground command (an attempt, a ps,
+# a sed) runs the caller's trap only when that command ends, and `wait` in _nl_sleep never
+# sees it; a trap that carries on would send the run round the loop again (seen under heavy
+# load, where those commands take most of each poll). So while native_lock_acquire waits,
+# each of the shell's own traps on INT, TERM or HUP first notes its signal in _nl_sig (and
+# keeps $? for the caller's code), and the loop ends at its next check. The caller's trap
+# still runs when it would have, and is put back unchanged afterwards. A signal with no
+# trap still kills the shell; an ignored one stays ignored.
+#
+# Only in the shell itself, not a subshell: inside $( ) bash 3.2's `trap -p` shows the
+# parent's traps, which that subshell does not have (its TERM is fatal), and wrapping them
+# would install the parent's code there for good. A subshell keeps 0.4.4's behaviour: a
+# TERM it traps is seen when it lands in the poll's sleep.
+_nl_sig=""
+_nl_wrapped=""
+_nl_code=""
+# Sets _nl_code to this shell's trap command for signal $1 ("" for none or ignored). One
+# command substitution deep from the shell itself, where `trap -p` shows its own traps.
+_nl_trap_code() {   # $1 = signal
+  local line
+  _nl_code=""
+  line="$(trap -p "$1")"
+  [ -z "$line" ] || eval "_nl_trap_take ${line#trap }"
+}
+_nl_trap_take() { [ "$1" != -- ] || shift; _nl_code="$1"; }
+_nl_trap_note() { _nl_sig="$1"; return "$2"; }   # $1 = signal, $2 = the $? to keep
+# The wrapper: the note first, on its own line, so whatever the caller's code ends with
+# (a comment, a trailing backslash, an exit) it cannot swallow or skip the note.
+_nl_trap_wrapper() {   # $1 = signal, $2 = the caller's code
+  printf '_nl_trap_note %s $?\n%s' "$1" "$2"
+}
+_nl_traps_wrap() {
+  local s
+  _nl_sig=""; _nl_wrapped=""
+  [ "${BASH_SUBSHELL:-0}" = 0 ] || return 0
+  for s in INT TERM HUP; do
+    _nl_trap_code "$s"
+    [ -n "$_nl_code" ] || continue
+    printf -v "_nl_saved_$s" '%s' "$_nl_code"
+    trap -- "$(_nl_trap_wrapper "$s" "$_nl_code")" "$s"
+    _nl_wrapped="$_nl_wrapped $s"
+  done
+}
+_nl_traps_restore() {
+  local s var
+  for s in $_nl_wrapped; do
+    var="_nl_saved_$s"
+    # Only a wrapper that is still ours: a caller's trap that replaced itself stays.
+    _nl_trap_code "$s"
+    if [ "$_nl_code" = "$(_nl_trap_wrapper "$s" "${!var}")" ]; then
+      trap -- "${!var}" "$s"
+    fi
+  done
+  _nl_wrapped=""
+}
+
 _nl_valid_name() {
   case "$1" in
     ''|*[!A-Za-z0-9._-]*) _nl_red "✗ native lock: invalid resource name '$1'"; return 1 ;;
@@ -473,6 +529,7 @@ native_lock_acquire() {   # $1 = name, $2 = owner kind, $3 = derived-data path
     while [ ! -e "${barrier}.go" ]; do sleep 0.01; done
   fi
 
+  _nl_traps_wrap
   while :; do
     if [ "$name" != mac-app-host ] && _nl_legacy_holder; then
       rc=4
@@ -486,6 +543,7 @@ native_lock_acquire() {   # $1 = name, $2 = owner kind, $3 = derived-data path
         if [ "$announced" = 1 ]; then
           _nl_yellow "  $name is free after $(( $(date +%s) - started ))s; continuing"
         fi
+        _nl_traps_restore
         return 0
       fi
     fi
@@ -502,9 +560,10 @@ native_lock_acquire() {   # $1 = name, $2 = owner kind, $3 = derived-data path
       now="$(date +%s)"
       [ -n "$grace_until" ] || grace_until=$((now + 2))
       if [ "$now" -lt "$grace_until" ]; then
-        if ! _nl_sleep 0.05; then
+        if [ -n "$_nl_sig" ] || ! _nl_sleep 0.05 || [ -n "$_nl_sig" ]; then
           _nl_red "✗ interrupted while waiting for $name"
           _nl_intent_withdraw "$name"
+          _nl_traps_restore
           return 1
         fi
         continue
@@ -513,6 +572,7 @@ native_lock_acquire() {   # $1 = name, $2 = owner kind, $3 = derived-data path
 
     if [ "$wait_s" = 0 ]; then
       native_lock_refusal "$name" "$source"
+      _nl_traps_restore
       return 1
     fi
     if [ "$priority" = release ]; then
@@ -523,6 +583,7 @@ native_lock_acquire() {   # $1 = name, $2 = owner kind, $3 = derived-data path
       _nl_red "✗ gave up after waiting ${wait_s}s for $name ($(_nl_knob WAIT))"
       native_lock_refusal "$name" "$source"
       _nl_intent_withdraw "$name"
+      _nl_traps_restore
       return 1
     fi
     pid="$(sed -n '1p' "$source" 2>/dev/null || true)"
@@ -541,10 +602,12 @@ native_lock_acquire() {   # $1 = name, $2 = owner kind, $3 = derived-data path
       announced=1
     fi
     # An interrupt or TERM ends the wait: it must stop a queued run, not be absorbed by a
-    # caller's trap and send it round the loop again.
-    if ! _nl_sleep "$poll"; then
+    # caller's trap and send it round the loop again. One that came during a foreground
+    # command was noted in _nl_sig (see _nl_traps_wrap).
+    if [ -n "$_nl_sig" ] || ! _nl_sleep "$poll" || [ -n "$_nl_sig" ]; then
       _nl_red "✗ interrupted while waiting for $name"
       _nl_intent_withdraw "$name"
+      _nl_traps_restore
       return 1
     fi
   done

@@ -154,7 +154,7 @@ release_main_guard_file_card() {
     cfg="${HOME:-/nonexistent}/.claude.json"
   fi
   [ -r "$cfg" ] && command -v python3 >/dev/null 2>&1 || return 1
-  python3 - "$cfg" "$repo" "$text" "$server" 2>/dev/null <<'PY'
+  python3 -I - "$cfg" "$repo" "$text" "$server" 2>/dev/null <<'PY'
 import json, re, sys, urllib.request
 cfg_path, repo, text, server = sys.argv[1:5]
 cfg = json.load(open(cfg_path))["mcpServers"][server]

@@ -36,9 +36,22 @@ enum PinStore {
     }
 
     static func load(from url: URL = fileURL) -> [PinnedClip] {
-        guard let data = try? Data(contentsOf: url),
-              let pins = try? JSONDecoder().decode([PinnedClip].self, from: data) else { return [] }
-        return pins
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        if let data = try? Data(contentsOf: url),
+           let pins = try? JSONDecoder().decode([PinnedClip].self, from: data) {
+            return pins
+        }
+        // Present but unreadable (a newer build's format after a downgrade, a
+        // read error). Move it aside so the next save can't overwrite the
+        // user's pins with an empty list.
+        let aside = url.deletingLastPathComponent()
+            .appendingPathComponent("pins.unreadable-\(Int(Date().timeIntervalSince1970)).json")
+        if (try? FileManager.default.moveItem(at: url, to: aside)) != nil {
+            Log.error("pins file unreadable — kept as \(aside.lastPathComponent)")
+        } else {
+            Log.error("pins file unreadable and could not be moved aside")
+        }
+        return []
     }
 
     static func save(_ pins: [PinnedClip], to url: URL = fileURL) {

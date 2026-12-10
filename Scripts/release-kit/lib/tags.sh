@@ -83,11 +83,18 @@ rk_tag_release() {
 # RK_RECORD_REMOTE (origin) and RK_RECORD_BRANCH (main) name the trunk.
 rk_record_release() {
   local version="$1" message="$2"; shift 2 || true
-  local remote="${RK_RECORD_REMOTE:-origin}" branch="${RK_RECORD_BRANCH:-main}" dir="."
+  local remote="${RK_RECORD_REMOTE:-origin}" branch="${RK_RECORD_BRANCH:-main}" dir="." changed
   if [ -z "$version" ] || [ -z "$message" ] || [ "$#" = 0 ]; then
     echo "rk_record_release: usage: rk_record_release <version> <message> <path>..." >&2; return 2
   fi
-  if [ -n "$(git -C "$dir" status --porcelain -- "$@")" ]; then
+  # A failed status (a corrupt index: HEAD resolves, status exits 128) prints nothing; that
+  # is an unreadable tree, not unchanged paths, so it must not push or tag HEAD.
+  if ! changed="$(git -C "$dir" status --porcelain -- "$@")"; then
+    echo "rk_record_release: git status failed, so whether $* changed is unknown; $version is live but unrecorded." >&2
+    echo "  Repair the checkout, then re-run the record step." >&2
+    return 1
+  fi
+  if [ -n "$changed" ]; then
     git -C "$dir" add -- "$@" || return 1
     git -C "$dir" commit -q -m "$message" -- "$@" || {
       echo "rk_record_release: could not commit $*; $version is live but unrecorded." >&2; return 1; }

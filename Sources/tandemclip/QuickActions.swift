@@ -14,6 +14,11 @@ struct QuickAction: Identifiable, Equatable {
     let symbol: String
     var id: String { title }
 
+    /// Where Save to Downloads writes. Injectable for tests.
+    nonisolated(unsafe) static var downloadsDirectory: () -> URL? = {
+        FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+    }
+
     /// Up to `limit` actions for a clip. Links/emails/phones come from the
     /// clip's own text or its OCR text; file clips always offer Save.
     static func detect(for item: HistoryItem, ocrText: String?, limit: Int = 3) -> [QuickAction] {
@@ -76,12 +81,11 @@ struct QuickAction: Identifiable, Equatable {
             return "Phone number copied"
         case .saveToDownloads:
             let fm = FileManager.default
-            guard let downloads = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            guard let downloads = QuickAction.downloadsDirectory()
             else { return "Couldn't find Downloads" }
             var saved = 0
             for f in item.snapshot.files {
-                let base = (f.name as NSString).lastPathComponent
-                let safe = (base.isEmpty || base == "." || base == "..") ? "file" : base
+                let safe = PeerFileName.safeBasename(f.name)
                 var dest = downloads.appendingPathComponent(safe)
                 var n = 1
                 while fm.fileExists(atPath: dest.path) {
@@ -91,7 +95,10 @@ struct QuickAction: Identifiable, Equatable {
                         ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
                     n += 1
                 }
-                if (try? f.data.write(to: dest, options: [.atomic])) != nil { saved += 1 }
+                if (try? f.data.write(to: dest, options: [.atomic])) != nil {
+                    PeerFileName.markQuarantined(dest)   // Gatekeeper checks it on open
+                    saved += 1
+                }
             }
             return saved > 0 ? "Saved \(saved) file\(saved == 1 ? "" : "s") to Downloads" : "Save failed"
         }

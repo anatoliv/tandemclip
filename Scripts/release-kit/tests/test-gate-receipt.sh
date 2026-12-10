@@ -160,5 +160,16 @@ else
   bad "the sourced form misbehaved. Got: $out"
 fi
 
+# A module of the same name in the working directory (a checkout's own json.py) is never
+# imported: the module runs python3 -I. The planted copy marks its import and stops.
+mkdir -p "$WORK/planted"
+printf 'import os\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), "imported"), "w").close()\nraise SystemExit("planted %s.py was imported")\n' json >"$WORK/planted/json.py"
+out="$(cd "$WORK/planted" && G write "$R" --clean 1 --count mac=7 2>&1 && G check "$R" --require-clean 2>&1)"; rc=$?
+if [ "$rc" = 0 ] && grep -q "gate receipt reused" <<<"$out" && [ ! -e "$WORK/planted/imported" ]; then
+  ok "a json.py in the working directory is not imported when a receipt is written or checked"
+else
+  bad "a planted json.py was imported (rc $rc). Got: $out"
+fi
+
 echo "gate-receipt: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

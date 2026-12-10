@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import CommonCrypto
+import Security
 import Darwin
 
 /// How this Mac participates in sync.
@@ -27,6 +28,9 @@ enum Role: String {
 ///
 /// Preferences and trusted keys live in `UserDefaults` (domain `com.tandemclip`);
 /// the pairing code and signing private key live in the Keychain.
+/// New `UserDefaults` keys follow `tandemclip.<area>.<name>` (for example
+/// `tandemclip.picker.shortcutSelection`); existing legacy keys such as
+/// `startPaused` stay as-is unless migrated deliberately.
 final class Config {
     /// Posted (on main) whenever any persisted setting changes.
     static let didChange = Notification.Name("TandemClipConfigDidChange")
@@ -40,7 +44,13 @@ final class Config {
     let deviceID: String
     let identity = DeviceIdentity()
 
-    private(set) var pairingCode: String
+    /// Read from the transport queue (via `psk`) and written on main, so it
+    /// lives behind `pskLock`.
+    private var _pairingCode: String
+    private(set) var pairingCode: String {
+        get { pskLock.lock(); defer { pskLock.unlock() }; return _pairingCode }
+        set { pskLock.lock(); _pairingCode = newValue; pskLock.unlock() }
+    }
     private(set) var paused: Bool
 
     /// Derived PSK is expensive to compute (PBKDF2, 600k iters), so cache it and
@@ -78,15 +88,15 @@ final class Config {
             // when the Keychain can't be written from a headless ssh session.
             KeychainStore.delete("pairingCode")
             let code = Config.normalizedPairingCode(fileCode)
-            KeychainStore.set("pairingCode", code)
-            pairingCode = code
+            if !KeychainStore.set("pairingCode", code) { Log.error("bootstrap pairing code: Keychain write failed") }
+            _pairingCode = code
         } else if let setCode = env["TANDEMCLIP_SET_CODE"], Config.isAcceptablePairingCode(setCode) {
             KeychainStore.delete("pairingCode")
             let code = Config.normalizedPairingCode(setCode)
-            KeychainStore.set("pairingCode", code)
-            pairingCode = code
+            if !KeychainStore.set("pairingCode", code) { Log.error("TANDEMCLIP_SET_CODE: Keychain write failed") }
+            _pairingCode = code
         } else if let envCode = env["TANDEMCLIP_PAIRING_CODE"], Config.isAcceptablePairingCode(envCode) {
-            pairingCode = Config.normalizedPairingCode(envCode)
+            _pairingCode = Config.normalizedPairingCode(envCode)
         } else {
             if bootstrapCode != nil { Log.error("ignoring bootstrap pairing code because it is too weak") }
             if env["TANDEMCLIP_SET_CODE"] != nil { Log.error("ignoring TANDEMCLIP_SET_CODE because it is too weak") }
@@ -94,25 +104,23 @@ final class Config {
             let (kcCode, status) = KeychainStore.getStatus("pairingCode")
             if let code = kcCode {
                 if Config.isAcceptablePairingCode(code) {
-                    pairingCode = Config.normalizedPairingCode(code)
+                    _pairingCode = Config.normalizedPairingCode(code)
                 } else {
                     Log.error("stored pairing code is too weak — rotating to a new generated code")
                     let code = Config.generateCode()
-                    KeychainStore.set("pairingCode", code)
-                    pairingCode = code
+                    if !KeychainStore.set("pairingCode", code) { Log.error("rotated pairing code: Keychain write failed") }
+                    _pairingCode = code
                 }
             } else if status != errSecItemNotFound {
                 Log.error("pairing code present but unreadable (status \(status)) — not regenerating (would un-pair this Mac)")
-                pairingCode = ""
+                _pairingCode = ""
             } else if let legacy = defaults.string(forKey: "pairingCode"), Config.isAcceptablePairingCode(legacy) {
-                let code = Config.normalizedPairingCode(legacy)
-                KeychainStore.set("pairingCode", code)
-                defaults.removeObject(forKey: "pairingCode")
-                pairingCode = code
+                _pairingCode = Config.migrateLegacyPairingCode(legacy, defaults: defaults,
+                                                              store: { KeychainStore.set("pairingCode", $0) })
             } else {
                 let code = Config.generateCode()
-                KeychainStore.set("pairingCode", code)
-                pairingCode = code
+                if !KeychainStore.set("pairingCode", code) { Log.error("new pairing code: Keychain write failed") }
+                _pairingCode = code
             }
         }
 
@@ -505,7 +513,7 @@ final class Config {
     var psk: Data {
         pskLock.lock(); defer { pskLock.unlock() }
         if let cached = pskCache { return cached }
-        let key = Config.derivePSK(from: pairingCode)
+        let key = Config.derivePSK(from: _pairingCode)
         pskCache = key
         return key
     }
@@ -526,7 +534,32 @@ final class Config {
             CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
             600_000,
             &out, out.count)
-        return status == Int32(kCCSuccess) ? Data(out) : Data(count: 32)
+        return pskOrUnusable(status: status, derived: out)
+    }
+
+    /// The derived key, or — if derivation ever failed — fresh random bytes:
+    /// a key no peer shares, so networking fails closed instead of coming up
+    /// with a publicly known all-zero key.
+    static func pskOrUnusable(status: Int32, derived: [UInt8]) -> Data {
+        if status == Int32(kCCSuccess) { return Data(derived) }
+        Log.error("PSK derivation failed (status \(status)) — using an unusable random key")
+        // SystemRandomNumberGenerator traps rather than return zeros on failure.
+        var rng = SystemRandomNumberGenerator()
+        return Data((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &rng) })
+    }
+
+    /// Move a legacy UserDefaults pairing code into the Keychain. The defaults
+    /// copy is removed only once the Keychain write succeeded; otherwise the
+    /// next launch would find neither and un-pair this Mac.
+    static func migrateLegacyPairingCode(_ legacy: String, defaults: UserDefaults,
+                                         store: (String) -> Bool) -> String {
+        let code = normalizedPairingCode(legacy)
+        if store(code) {
+            defaults.removeObject(forKey: "pairingCode")
+        } else {
+            Log.error("pairing code Keychain migration failed — keeping the legacy copy for next launch")
+        }
+        return code
     }
 
     // MARK: - Mutators
@@ -539,9 +572,11 @@ final class Config {
     func setPairingCode(_ code: String) {
         let normalized = Config.normalizedPairingCode(code)
         guard Config.isAcceptablePairingCode(normalized) else { return }
-        pairingCode = normalized
-        pskLock.lock(); pskCache = nil; pskLock.unlock()   // re-derive on next use
-        KeychainStore.set("pairingCode", normalized)   // secret lives in the Keychain, not defaults
+        pskLock.lock(); _pairingCode = normalized; pskCache = nil; pskLock.unlock()   // re-derive on next use
+        // The secret lives in the Keychain, not defaults.
+        if !KeychainStore.set("pairingCode", normalized) {
+            Log.error("pairing code Keychain write failed — the new code lasts until quit only")
+        }
         DispatchQueue.main.async { NotificationCenter.default.post(name: Config.didChange, object: nil) }
     }
 

@@ -11,6 +11,7 @@ import QuickLookThumbnailing
 /// out-of-process (QLThumbnailGenerator uses sandboxed extensions), which is
 /// what makes it acceptable to run on peer-supplied bytes. Results are cached
 /// by content hash so hovering the same clip twice is free.
+@MainActor
 final class PreviewThumbnailer {
     static let shared = PreviewThumbnailer()
 
@@ -26,8 +27,8 @@ final class PreviewThumbnailer {
         return dir
     }()
 
-    struct Result {
-        var image: NSImage?
+    nonisolated struct Result: Sendable {
+        nonisolated(unsafe) var image: NSImage?
         var duration: Double?
     }
 
@@ -44,9 +45,10 @@ final class PreviewThumbnailer {
         }
         guard let file = item.snapshot.files.first else { return Result() }
 
-        // Stage under the file's real name (QuickLook picks its parser by
-        // extension); prefix with the hash so concurrent clips can't collide.
-        let staged = stageDir.appendingPathComponent("\(item.hash.prefix(12))-\(file.name)")
+        // Stage under a fresh name with the file's extension (QuickLook picks
+        // its parser by extension). Never the peer-supplied name itself: it
+        // could carry "/" or ".." and land outside the staging dir.
+        let staged = stageDir.appendingPathComponent(Self.stagingName(for: file.name))
         guard (try? file.data.write(to: staged, options: [.atomic])) != nil else { return Result() }
         defer { try? FileManager.default.removeItem(at: staged) }
 
@@ -59,6 +61,14 @@ final class PreviewThumbnailer {
         if let img = result.image { thumbs.setObject(img, forKey: key) } else { misses.insert(item.hash) }
         if let d = result.duration { durations.setObject(NSNumber(value: d), forKey: key) }
         return result
+    }
+
+    /// A unique, path-safe staging file name keeping a short alphanumeric
+    /// extension from the original's basename.
+    nonisolated static func stagingName(for fileName: String) -> String {
+        let ext = (PeerFileName.safeBasename(fileName) as NSString).pathExtension
+        let safeExt = ext.count <= 16 && !ext.isEmpty && ext.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        return UUID().uuidString + (safeExt ? ".\(ext)" : "")
     }
 
     private static func quickLookThumbnail(for url: URL) async -> NSImage? {
@@ -78,7 +88,7 @@ final class PreviewThumbnailer {
     }
 
     /// "3:42" / "1:02:07" style.
-    static func durationLabel(_ seconds: Double) -> String {
+    nonisolated static func durationLabel(_ seconds: Double) -> String {
         let s = Int(seconds.rounded())
         if s >= 3600 { return String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60) }
         return String(format: "%d:%02d", s / 60, s % 60)

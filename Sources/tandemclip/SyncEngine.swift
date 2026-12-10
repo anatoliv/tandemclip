@@ -44,6 +44,7 @@ struct PeerClip {
 ///
 /// All state here is touched on the main thread: the watcher polls on the main
 /// run loop and Transport delivers callbacks via `DispatchQueue.main`.
+@MainActor
 final class SyncEngine {
     let config: Config
     let watcher = ClipboardWatcher()
@@ -53,6 +54,12 @@ final class SyncEngine {
     private var pendingPull: [String: Double] = [:]  // deviceID -> time we requested from it
     private let pullTimeout: Double = 20             // a pull reply is only honored this long
     private var pullOpen: Set<String> = []           // deviceIDs whose pulled file(s) to open
+    /// Pasteboard change count when `localHash` was captured or applied. A
+    /// later copy the watcher skipped (concealed type, over cap) leaves
+    /// `localHash` unchanged but moves this on.
+    private var localChangeCount: Int?
+    /// Reveals materialized files in Finder. Injectable for tests.
+    var revealFiles: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
     private var lastRequestServed: [String: Double] = [:]
 
     // Replay guard (touched on the main thread). The inbound flood bound is NOT
@@ -116,21 +123,21 @@ final class SyncEngine {
 
         watcher.maxBytes = config.maxClipBytes
         watcher.isPaused = { false }   // we gate in handleLocal; still want to observe copies to serve requests
-        watcher.enabledKinds = { [weak self] in self?.config.enabledKinds ?? [.text] }
-        watcher.cacheCap = { [weak self] in self?.config.receivedCacheCap ?? 200_000_000 }
-        watcher.onLocalCopy = { [weak self] snap, hash in self?.handleLocal(snap, hash) }
+        watcher.enabledKinds = { [weak self] in MainActor.assumeIsolated { self?.config.enabledKinds ?? [.text] } }
+        watcher.cacheCap = { [weak self] in MainActor.assumeIsolated { self?.config.receivedCacheCap ?? 200_000_000 } }
+        watcher.onLocalCopy = { [weak self] snap, hash in MainActor.assumeIsolated { self?.handleLocal(snap, hash) } }
 
-        transport.onMessage = { [weak self] msg, verifiedKey in self?.handleRemote(msg, verifiedKey: verifiedKey) }
-        transport.helloProvider = { [weak self] binding in self?.makeIdentityHello(binding: binding) }
-        transport.trustedAnnounceProvider = { [weak self] in self?.makeAnnounce() }
-        transport.onConnectedPeersChanged = { [weak self] dict in self?.updateConnected(dict) }
+        transport.onMessage = { [weak self] msg, verifiedKey in MainActor.assumeIsolated { self?.handleRemote(msg, verifiedKey: verifiedKey) } }
+        transport.helloProvider = { [config] binding in SyncEngine.makeIdentityHello(config: config, binding: binding) }
+        transport.trustedAnnounceProvider = { [weak self] in MainActor.assumeIsolated { self?.makeAnnounce() } }
+        transport.onConnectedPeersChanged = { [weak self] dict in MainActor.assumeIsolated { self?.updateConnected(dict) } }
         // A network change can flip the Wi-Fi allowlist verdict; refresh the
         // status UI so the menu bar doesn't keep showing the old network's state
         // until something happens to try to send.
-        transport.onPathChange = { [weak self] in self?.onStatusChange?() }
+        transport.onPathChange = { [weak self] in MainActor.assumeIsolated { self?.onStatusChange?() } }
     }
 
-    deinit {
+    isolated deinit {
         watchdogTimer?.invalidate()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
@@ -234,7 +241,9 @@ final class SyncEngine {
             // Wi-Fi typically isn't associated yet at wake; give it a moment so
             // the rebuilt listener registers on a live interface.
             DispatchQueue.main.asyncAfter(deadline: .now() + wakeResyncDelay) { [weak self] in
-                self?.autoResync(reason: "woke from sleep")
+                MainActor.assumeIsolated {
+                    self?.autoResync(reason: "woke from sleep")
+                }
             }
         }
     }
@@ -247,7 +256,9 @@ final class SyncEngine {
     private func startWatchdog() {
         guard watchdogTimer == nil else { return }
         let timer = Timer(timeInterval: watchdogInterval, repeats: true) { [weak self] _ in
-            self?.watchdogTick()
+            MainActor.assumeIsolated {
+                self?.watchdogTick()
+            }
         }
         // Jitter, so two Macs that lost each other don't rebuild in lockstep and
         // keep missing each other's advertisements.
@@ -355,7 +366,13 @@ final class SyncEngine {
         if localHash == hash {
             localSnapshot = nil
             localHash = nil
-            watcher.write(ClipSnapshot(parts: [:]))   // clears the pasteboard, echo-suppressed
+            // Clear only if the pasteboard still holds this clip: a newer copy
+            // the watcher skipped (a password manager's concealed item, an
+            // over-cap image) must survive the delete.
+            if watcher.changeCount == localChangeCount {
+                watcher.write(ClipSnapshot(parts: [:]))   // clears the pasteboard, echo-suppressed
+            }
+            localChangeCount = nil
         }
         if lastHash == hash { lastHash = nil }   // re-copying the content later must re-sync
         onStatusChange?()
@@ -369,6 +386,10 @@ final class SyncEngine {
         guard config.role.canSend, !config.paused, !config.privacyHold, networkAllowed(),
               !text.isEmpty else { return false }
         let snap = ClipSnapshot(parts: [.text: Data(text.utf8)])
+        guard snap.totalBytes <= config.maxClipBytes else {
+            Log.trace("sync", "share text over cap (\(snap.totalBytes)B) — not sent")
+            return false
+        }
         var m = Message(type: .clip, deviceID: config.deviceID, deviceName: config.deviceName)
         m.timestamp = now()
         m.hash = snap.hash
@@ -379,7 +400,7 @@ final class SyncEngine {
         config.identity.sign(&m)
         recordHistory(snap, snap.hash, source: "\(config.deviceName) (shared)")
         Log.trace("sync", "share text \(snap.totalBytes)B")
-        transport.broadcast(m)
+        dispatch(m)
         lastSyncSource = "\(config.deviceName) (shared)"
         onStatusChange?()
         return true
@@ -413,12 +434,11 @@ final class SyncEngine {
     private func handleLocal(_ snap: ClipSnapshot, _ hash: String) {
         localSnapshot = snap
         localHash = hash
+        localChangeCount = watcher.changeCount
         localTimestamp = now()
         clipOrigin = nil   // copied here
         heldSecret = nil   // every new copy is re-assessed
         recordHistory(snap, hash, source: config.deviceName)
-
-        maybeSmartLabel(snap, hash)
 
         // Secret guard: a text clip that looks like a credential is captured
         // (history, snapshot) but held from ALL sending until released — the
@@ -430,6 +450,10 @@ final class SyncEngine {
             onStatusChange?()
             return
         }
+
+        // Only after the secret guard has had its say: a held clip must never
+        // reach the AI endpoint for a title.
+        maybeSmartLabel(snap, hash)
 
         guard config.role.canSend, !config.paused, !config.privacyHold, networkAllowed() else {
             onStatusChange?()
@@ -482,6 +506,13 @@ final class SyncEngine {
             Log.trace("sync", "dropped \(msg.type.rawValue) from untrusted \(msg.deviceName)")
             return
         }
+        // Every hash on the wire is a SHA-256 hex digest. It keys history, pins
+        // and the received-file cache folder, so anything else (a path, an
+        // empty string) is rejected before it can reach the filesystem.
+        if let h = msg.hash, !Self.isValidClipHash(h) {
+            Log.trace("sync", "dropped \(msg.type.rawValue) with malformed hash from \(msg.deviceName)")
+            return
+        }
 
         switch msg.type {
         case .announce:
@@ -521,15 +552,16 @@ final class SyncEngine {
 
         case .pin:
             // Content delivery — gated like clips; freshness + replay guarded.
-            guard receiveAllowed, verifiedKey != nil, let hash = msg.hash else { return }
+            guard receiveAllowed, verifiedKey != nil, msg.hash != nil else { return }
             guard now() - msg.timestamp <= replayWindow, !isReplayedClip(msg) else { return }
             guard let snap = snapshot(from: msg), snap.totalBytes <= config.maxClipBytes * 2 else { return }
+            let hash = snap.hash   // the content's own hash, not the sender's claim
             let label = msg.preview ?? snap.plainText.map { String($0.prefix(64)) } ?? snap.contentLabel
-            Log.trace("sync", "pin from \(msg.deviceName): \(label)")
+            Log.trace("sync", "pin from \(msg.deviceName): \(snap.contentLabel) \(hash.prefix(8))")
             addPin(PinnedClip(hash: hash, label: label, source: msg.deviceName,
                               timestamp: msg.timestamp, parts: snap.wireParts,
                               files: snap.wireFiles))
-            if config.role.canSend { transport.broadcast(msg) }   // gossip
+            if config.role.canSend { dispatch(msg) }   // gossip, chunked when large
 
         case .unpin:
             // Data-minimizing — honored from any trusted peer, like delete.
@@ -563,7 +595,9 @@ final class SyncEngine {
 
     private func applyIncomingClip(_ msg: Message) {
         guard let snap = snapshot(from: msg) else { return }
-        let hash = msg.hash ?? snap.hash
+        // Key by the content's own hash, never the sender's claim: a claimed
+        // hash could otherwise overwrite an unrelated history or pin entry.
+        let hash = snap.hash
 
         if config.mode == .mirror {
             guard config.role.canReceive, !config.paused, networkAllowed() else { return }
@@ -571,25 +605,27 @@ final class SyncEngine {
             // signature for `replayWindow`; a captured mirror broadcast replayed
             // after that would pass dedup and silently re-apply to the clipboard.
             // The timestamp is inside the signed payload, so a valid signature
-            // vouches for it. Mirror broadcasts are always sent at copy time, so a
+            // vouches for it. Clips are stamped at send time (clipMessage), so a
             // stale timestamp means a replay (manual pulls go through the else
             // branch and are gated by pendingPull instead).
             if msg.identitySignature != nil, now() - msg.timestamp > replayWindow {
                 Log.trace("sync", "dropped stale signed clip (\(Int(now() - msg.timestamp))s old) from \(msg.deviceName)")
+                _ = consumePullReveal(msg.deviceID)   // don't leave the reveal armed
                 return
             }
             guard hash != lastHash else {
                 Log.trace("sync", "mirror: dropped clip (already seen/echo)")
+                _ = consumePullReveal(msg.deviceID)
                 return
             }
             let urls = apply(snap, hash: hash, from: msg.deviceName)
-            if pullOpen.remove(msg.deviceID) != nil { openFiles(urls) }
+            if consumePullReveal(msg.deviceID) { openFiles(urls) }
             // Relay (gossip) to the rest of the mesh so machines that aren't
             // directly connected to the source still receive it. Hash dedup on
             // every node stops loops; a clip circulates at most once.
             if config.role.canSend {
                 Log.trace("sync", "relay clip from \(msg.deviceName)")
-                transport.broadcast(msg)
+                dispatch(msg)   // chunked when large, like the original send
             }
         } else {
             // Manual: apply a clip we explicitly requested (and only if the
@@ -598,9 +634,9 @@ final class SyncEngine {
             // broadcast as if it were the requested clip)…
             guard config.role.canReceive else { return }
             if let requestedAt = pendingPull[msg.deviceID], now() - requestedAt <= pullTimeout {
-                pendingPull[msg.deviceID] = nil
+                let reveal = consumePullReveal(msg.deviceID)
                 let urls = apply(snap, hash: hash, from: msg.deviceName)
-                if pullOpen.remove(msg.deviceID) != nil { openFiles(urls) }
+                if reveal { openFiles(urls) }
                 return
             }
             // …or, with "apply incoming automatically" on, any broadcast —
@@ -616,18 +652,33 @@ final class SyncEngine {
         }
     }
 
+    /// Whether the clip that just arrived from `deviceID` answers a pull the
+    /// user made within `pullTimeout` (so its files should be revealed).
+    /// Always disarms the pull: one reply, or one drop, uses it up.
+    private func consumePullReveal(_ deviceID: String) -> Bool {
+        let requestedAt = pendingPull.removeValue(forKey: deviceID)
+        let armed = pullOpen.remove(deviceID) != nil
+        guard armed, let requestedAt else { return false }
+        return now() - requestedAt <= pullTimeout
+    }
+
     @discardableResult
     private func apply(_ snap: ClipSnapshot, hash: String, from name: String) -> [URL] {
         Log.trace("sync", "apply \(snap.contentLabel) from \(name)")
         lastHash = hash
-        localHash = hash            // our clipboard now equals this; don't re-announce it
-        localSnapshot = snap
-        localTimestamp = now()
-        clipOrigin = name
         recordHistory(snap, hash, source: name)
         maybeSmartLabel(snap, hash)
         maybeTranslate(snap, hash)
         let urls = watcher.write(snap)   // echo-suppressed inside write()
+        // A file clip whose files could not be written leaves the clipboard
+        // untouched: it still holds the user's own content, not this clip.
+        if snap.files.isEmpty || !urls.isEmpty {
+            localHash = hash            // our clipboard now equals this; don't re-announce it
+            localSnapshot = snap
+            localTimestamp = now()
+            clipOrigin = name
+            localChangeCount = watcher.changeCount
+        }
         lastSyncSource = name
         onStatusChange?()
         return urls
@@ -641,21 +692,23 @@ final class SyncEngine {
     private func openFiles(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         for url in urls { Log.trace("sync", "reveal \(url.lastPathComponent)") }
-        NSWorkspace.shared.activateFileViewerSelecting(urls)
+        revealFiles(urls)
     }
 
     // MARK: - Chunked transfers (clips beyond the per-frame ceiling)
 
     /// In-flight inbound transfers: "deviceID|hash" → slices. Bounded: one
-    /// live transfer per key, byte cap tied to the local clip limit, stale
-    /// entries dropped after 120s.
-    private var inboundChunks: [String: (parts: [Int: Data], total: Int, bytes: Int, started: Double)] = [:]
+    /// live transfer per key, byte cap tied to the local clip limit, at most
+    /// `maxTransfersPerDevice` per sending Mac, a global byte budget across all
+    /// of them, and entries dropped after 120s without a new slice.
+    private(set) var inboundChunks: [String: (parts: [Int: Data], total: Int, bytes: Int, lastSlice: Double)] = [:]
+    private let maxTransfersPerDevice = 4
 
     /// Send a clip message, chunking it when the encoded frame would blow
     /// past receivers' frame caps. `to: nil` broadcasts.
     private func dispatch(_ msg: Message, to deviceID: String? = nil) {
         guard let payload = try? JSONEncoder().encode(msg),
-              payload.count > ClipChunker.directLimit else {
+              payload.count > Self.chunkThreshold(for: msg, ownDeviceID: config.deviceID) else {
             if let deviceID { transport.send(msg, to: deviceID) } else { transport.broadcast(msg) }
             return
         }
@@ -674,6 +727,16 @@ final class SyncEngine {
         }
     }
 
+    /// Encoded size above which a message goes out as chunks. Our own clips
+    /// chunk above `directLimit`, as every release can reassemble them. Pins
+    /// and relayed clips stay one frame up to `legacyFrameLimit`: Macs on the
+    /// previous release only reassemble chunks of the sender's own clip, but
+    /// accept a single frame of that size at their default clip setting.
+    nonisolated static let legacyFrameLimit = 10_000_000
+    nonisolated static func chunkThreshold(for msg: Message, ownDeviceID: String) -> Int {
+        msg.type == .clip && msg.deviceID == ownDeviceID ? ClipChunker.directLimit : legacyFrameLimit
+    }
+
     private func handleChunk(_ msg: Message, verifiedKey: String?) {
         guard receiveAllowed, verifiedKey != nil,
               let hash = msg.hash, let index = msg.chunkIndex, let total = msg.chunkTotal,
@@ -684,19 +747,42 @@ final class SyncEngine {
         // Stale-transfer sweep + per-transfer byte cap (the local clip limit
         // ×3 covers base64/JSON inflation of a legitimate max-size clip).
         let cap = config.maxClipBytes * 3
-        inboundChunks = inboundChunks.filter { now() - $0.value.started < 120 }
+        let globalBudget = cap * 2
+        let t = now()
+        inboundChunks = inboundChunks.filter { t - $0.value.lastSlice < 120 }
         let key = "\(msg.deviceID)|\(hash)"
-        var entry = inboundChunks[key] ?? (parts: [:], total: total, bytes: 0, started: now())
-        guard entry.total == total, entry.parts[index] == nil,
-              entry.bytes + data.count <= cap else { return }
+        var entry: (parts: [Int: Data], total: Int, bytes: Int, lastSlice: Double)
+        if let existing = inboundChunks[key], existing.total == total {
+            entry = existing
+        } else {
+            // New transfer, or a retry that re-sliced the payload (different
+            // total): start clean rather than ignoring every new slice.
+            if inboundChunks[key] == nil {
+                let fromDevice = inboundChunks.keys.filter { $0.hasPrefix("\(msg.deviceID)|") }.count
+                guard fromDevice < maxTransfersPerDevice else {
+                    Log.trace("sync", "too many concurrent transfers from \(msg.deviceName) — slice dropped")
+                    return
+                }
+            }
+            inboundChunks[key] = nil
+            entry = (parts: [:], total: total, bytes: 0, lastSlice: t)
+        }
+        let othersBytes = inboundChunks.filter { $0.key != key }.reduce(0) { $0 + $1.value.bytes }
+        guard entry.parts[index] == nil, entry.bytes + data.count <= cap,
+              othersBytes + entry.bytes + data.count <= globalBudget else { return }
         entry.parts[index] = data
         entry.bytes += data.count
+        entry.lastSlice = t   // a slow but progressing transfer isn't swept
         inboundChunks[key] = entry
 
         guard let payload = ClipChunker.assemble(entry.parts, total: total) else { return }
         inboundChunks[key] = nil
+        // The inner message may originate from another Mac when this transfer
+        // is a relay (gossip); it carries its origin's signature and faces the
+        // full trust/freshness/replay checks below, exactly like an unchunked
+        // relayed frame. Only content types are ever chunked.
         guard let inner = try? JSONDecoder().decode(Message.self, from: payload),
-              inner.deviceID == msg.deviceID, inner.type == .clip else {
+              inner.type == .clip || inner.type == .pin, inner.hash == msg.hash else {
             Log.trace("sync", "chunked payload from \(msg.deviceName) invalid — dropped")
             return
         }
@@ -732,7 +818,7 @@ final class SyncEngine {
         m.parts = pinned.parts
         m.files = pinned.files.isEmpty ? nil : pinned.files
         config.identity.sign(&m)
-        transport.broadcast(m)
+        dispatch(m)
         return true
     }
 
@@ -767,7 +853,7 @@ final class SyncEngine {
     func applyPinned(hash: String) {
         guard let pinned = pins.first(where: { $0.hash == hash }),
               let snap = pinned.snapshot else { return }
-        Log.trace("sync", "pinned re-apply \(pinned.label)")
+        Log.trace("sync", "pinned re-apply \(snap.contentLabel) \(hash.prefix(8))")
         let urls = watcher.repost(snap)
         openFiles(urls)
     }
@@ -775,7 +861,7 @@ final class SyncEngine {
     // MARK: - AI on receive/capture (smart labels, translations)
 
     /// AI-generated titles by content hash (session cache).
-    private var titleCache: [String: String] = [:]
+    private(set) var titleCache: [String: String] = [:]
     /// Translations of incoming foreign-language clips, by content hash —
     /// shown in the preview card, never replacing the clip itself.
     private(set) var translations: [String: String] = [:]
@@ -790,7 +876,8 @@ final class SyncEngine {
     /// privacy hold or on a secret-guard-held clip.
     private func maybeSmartLabel(_ snap: ClipSnapshot, _ hash: String) {
         guard config.aiSmartLabels, !config.privacyHold, heldSecret?.hash != hash,
-              titleCache[hash] == nil, let text = snap.plainText else { return }
+              titleCache[hash] == nil, let text = snap.plainText,
+              !looksSecret(text) else { return }
         // Split the length + client gates out of the guard so a missing title
         // has a reason in the log — the failure/skip path used to be silent,
         // which reads as "smart titles don't work" even when they're just
@@ -828,8 +915,39 @@ final class SyncEngine {
         }
     }
 
+    /// True when Secret guard is on and the text looks like a credential. Used
+    /// to keep such text away from the AI endpoint even after the hold has
+    /// moved on to a newer copy, and for clips received from peers.
+    private func looksSecret(_ text: String) -> Bool {
+        config.secretGuardEnabled && Self.containsSecret(text)
+    }
+
+    /// Whether text may go to the AI endpoint (Secret guard permitting).
+    func isAIEligibleText(_ text: String) -> Bool { !looksSecret(text) }
+
+    /// SecretGuard.assess skips text over 10,000 characters, so check
+    /// everything an AI call could send (up to `aiMaxInputChars`) in
+    /// overlapping 10,000-character windows.
+    nonisolated static func containsSecret(_ text: String, limit: Int = Config.aiMaxInputChars) -> Bool {
+        let sent = String(text.prefix(limit))
+        var start = sent.startIndex
+        while true {
+            let end = sent.index(start, offsetBy: 10_000, limitedBy: sent.endIndex) ?? sent.endIndex
+            if SecretGuard.assess(String(sent[start..<end])) != nil { return true }
+            guard end < sent.endIndex else { return false }
+            start = sent.index(start, offsetBy: 9_800)
+        }
+    }
+
+    /// Whether a history item may be sent to the AI endpoint as Ask context.
+    func isAIContextEligible(_ item: HistoryItem) -> Bool {
+        guard item.hash != heldSecret?.hash else { return false }
+        if let text = item.snapshot.plainText, looksSecret(text) { return false }
+        return true
+    }
+
     /// A runaway model response must never become a history label.
-    static func sanitizeTitle(_ raw: String) -> String {
+    nonisolated static func sanitizeTitle(_ raw: String) -> String {
         let first = raw.split(separator: "\n").first.map(String.init) ?? ""
         let trimmed = first.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”.,:;"))
@@ -849,7 +967,7 @@ final class SyncEngine {
     private func maybeTranslate(_ snap: ClipSnapshot, _ hash: String) {
         guard config.aiTranslateIncoming, !config.privacyHold,
               translations[hash] == nil,
-              let text = snap.plainText, text.count > 20,
+              let text = snap.plainText, text.count > 20, !looksSecret(text),
               let detected = Self.dominantLanguage(of: text),
               let userLang = Locale.current.language.languageCode?.identifier,
               detected != userLang,
@@ -871,7 +989,7 @@ final class SyncEngine {
         }
     }
 
-    static func dominantLanguage(of text: String) -> String? {
+    nonisolated static func dominantLanguage(of text: String) -> String? {
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(String(text.prefix(400)))
         guard let lang = recognizer.dominantLanguage,
@@ -918,7 +1036,7 @@ final class SyncEngine {
     /// they can be pasted elsewhere too.
     func applyHistory(hash: String) {
         guard let item = history.first(where: { $0.hash == hash }) else { return }
-        Log.trace("sync", "history re-apply \(item.label)")
+        Log.trace("sync", "history re-apply \(item.snapshot.contentLabel) \(hash.prefix(8))")
         let urls = watcher.repost(item.snapshot)   // not echo-suppressed → watcher re-detects & re-syncs
         openFiles(urls)
     }
@@ -932,19 +1050,17 @@ final class SyncEngine {
     /// Delete the on-disk cache of received files (materialized under
     /// Application Support). Called on Clear history.
     private func purgeReceivedFiles() {
-        let fm = FileManager.default
-        guard let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
-        let dir = support.appendingPathComponent("TandemClip/Received", isDirectory: true)
-        if (try? fm.removeItem(at: dir)) != nil { Log.trace("sync", "purged received files") }
+        if (try? FileManager.default.removeItem(at: watcher.receivedRoot)) != nil {
+            Log.trace("sync", "purged received files")
+        }
     }
 
     /// Delete just the materialized files of one clip (keyed the same way
     /// ClipboardWatcher.writeReceivedFiles names its per-clip directory).
     private func purgeReceivedFiles(hash: String) {
-        let fm = FileManager.default
-        guard let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
-        let dir = support.appendingPathComponent("TandemClip/Received/\(hash.prefix(12))", isDirectory: true)
-        if (try? fm.removeItem(at: dir)) != nil { Log.trace("sync", "purged received files for \(hash.prefix(12))") }
+        guard Self.isValidClipHash(hash) else { return }
+        let dir = watcher.receivedRoot.appendingPathComponent(String(hash.prefix(12)), isDirectory: true)
+        if (try? FileManager.default.removeItem(at: dir)) != nil { Log.trace("sync", "purged received files for \(hash.prefix(12))") }
     }
 
     // MARK: - Peer table
@@ -988,7 +1104,7 @@ final class SyncEngine {
     // MARK: - Helpers
 
     /// The first frame proves device identity without revealing clipboard data.
-    private func makeIdentityHello(binding: Data) -> Message {
+    nonisolated private static func makeIdentityHello(config: Config, binding: Data) -> Message {
         var m = Message(type: .announce, deviceID: config.deviceID, deviceName: config.deviceName)
         m.channelBinding = binding.base64EncodedString()
         config.identity.sign(&m)
@@ -1021,7 +1137,10 @@ final class SyncEngine {
     private func clipMessage(type: MessageType) -> Message? {
         guard let snap = localSnapshot, let h = localHash else { return nil }
         var m = Message(type: type, deviceID: config.deviceID, deviceName: config.deviceName)
-        m.timestamp = localTimestamp
+        // Send time, not copy time: receivers drop signed clips older than
+        // `replayWindow`, so a pull reply or a released Secret-guard hold sent
+        // long after the copy would otherwise be discarded as a replay.
+        m.timestamp = now()
         m.hash = h
         m.size = snap.totalBytes
         m.contentType = snap.contentLabel
@@ -1040,5 +1159,12 @@ final class SyncEngine {
         return nil
     }
 
-    private func now() -> Double { Date().timeIntervalSince1970 }
+    /// Wall clock (seconds since 1970). Injectable so tests can age state.
+    var clock: () -> Double = { Date().timeIntervalSince1970 }
+    private func now() -> Double { clock() }
+
+    /// A clip hash as `ClipSnapshot.hash` produces it: 64 lowercase hex digits.
+    nonisolated static func isValidClipHash(_ hash: String) -> Bool {
+        hash.utf8.count == 64 && hash.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
 }

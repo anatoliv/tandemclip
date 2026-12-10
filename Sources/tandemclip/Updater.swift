@@ -4,6 +4,7 @@ import Sparkle
 /// Thin wrapper over Sparkle's standard updater. Reads SUFeedURL / SUPublicEDKey
 /// from the bundle Info.plist. Only meaningful when running as an installed
 /// .app (a bare/headless binary has no bundle feed).
+@MainActor
 final class Updater {
     private let controller: SPUStandardUpdaterController
 

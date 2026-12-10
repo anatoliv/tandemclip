@@ -1,6 +1,7 @@
 import XCTest
 @testable import tandemclip
 
+@MainActor
 final class SecretGuardTests: XCTestCase {
     func testKnownKeyShapesAreHeld() {
         XCTAssertEqual(SecretGuard.assess("sk-proj-abcDEF123456789012345678")?.reason, "API key")

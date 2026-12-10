@@ -154,7 +154,7 @@ enum HelpCatalog {
         .init(id: "ai-providers", category: "Settings — AI", title: "Choosing a provider",
               body: "The preset dropdown is curated cost-first. OpenAI is there because most people start there; the rest are ways to spend less or stay local:\n- **Paid cloud:** OpenAI (gpt-4o-mini), Anthropic Claude, OpenRouter, Azure OpenAI, Groq (very cheap, fast), Together AI, Fireworks AI.\n- **Free tier:** GitHub Models (free personal tier, good for trying it out).\n- **Local & private:** Ollama, LM Studio, llama.cpp, which run on your own machine, so clip text never leaves it.\n- **No API key:** ChatGPT Plus/Pro via sign-in.\n\nPicking a preset also switches the auth mode to match. You can edit the endpoint and model afterward, or hand-configure any OpenAI-compatible service."),
         .init(id: "ai-chatgpt", category: "Settings — AI", title: "Sign in with ChatGPT",
-              body: "If you pay for **ChatGPT Plus or Pro**, you can use that subscription for cleanup with no API key. Pick the “ChatGPT Plus/Pro (sign in without an API key)” preset and click Sign in. A browser window handles a standard OAuth sign-in with OpenAI, and TandemClip stores only the resulting token in the Keychain.\n\nOnce signed in, Settings shows your account email and plan, and a Sign Out button. The endpoint is fixed to OpenAI's Codex backend and isn't editable; only the model field is (default `gpt-5.4-mini`).\n\n**Automatic fallback:** if the sign-in token is later revoked or expires and you've set a fallback endpoint (see “Fallback endpoint”), cleanup quietly reroutes there instead of failing, and stays on the fallback until sign-in works again."),
+              body: "If you pay for **ChatGPT Plus or Pro**, you can use that subscription for cleanup with no API key. Pick the “ChatGPT Plus/Pro (sign in without an API key)” preset and click Sign in. A browser window handles a standard OAuth sign-in with OpenAI, and TandemClip stores only the resulting token in the Keychain.\n\nOnce signed in, Settings shows your account email and plan, and a Sign Out button. The endpoint is fixed to OpenAI's Codex backend and isn't editable; only the model field is (default `gpt-5.5`).\n\n**Automatic fallback:** if the sign-in token is later revoked or expires and you've set a fallback endpoint (see “Fallback endpoint”), cleanup quietly reroutes there instead of failing, and stays on the fallback until sign-in works again."),
         .init(id: "ai-presets", category: "Settings — AI", title: "Tone presets",
               body: "Each preset is a rewrite instruction: **Clean up**, **Email reply**, **Casual chat**, **Commit message**, **Summarize**, **Translate**, all editable, and you can add your own. Pick which one runs from the ▾ next to the button in compose."),
         .init(id: "ai-autotone", category: "Settings — AI", title: "Auto-tone by destination",
@@ -200,6 +200,16 @@ enum HelpCatalog {
     /// Release history, newest first. Curated from the shipped versions so
     /// each entry tells you what actually changed and when.
     static let releases: [HelpRelease] = [
+        .init(version: "0.25.7", date: "December 9, 2026",
+              highlight: "Security and reliability fixes for syncing between Macs.",
+              changes: [
+                .init(.fixed, "Another Mac in your mesh can no longer make TandemClip delete files outside its own received-files folder, or overwrite another clip in your history or pins."),
+                .init(.fixed, "A device on your network can no longer keep your Macs from reconnecting by holding connections open. Your trusted Macs always connect first."),
+                .init(.fixed, "Clips that Secret guard holds back, and text that looks like a credential, are no longer sent to your AI endpoint for titles, Ask, Summarize or translations."),
+                .init(.fixed, "Files from other Macs keep the quarantine flag when you save, AirDrop or drag them out, so Gatekeeper still checks them."),
+                .init(.fixed, "Very large relayed clips and pins are split into pieces instead of dropping the connection, and Macs that haven't updated yet still receive relays up to 10 MB."),
+                .init(.fixed, "Deleting a clip no longer empties a clipboard that has since moved on, two files with the same name in one clip are both kept, and an unreadable pins file is set aside instead of being emptied."),
+              ]),
         .init(version: "0.25.6", date: "November 28, 2026",
               highlight: "Choose your Picker shortcut.",
               changes: [
@@ -431,6 +441,7 @@ enum HelpCatalog {
 /// clipboard" find "Privacy hold" without shared words; keyword keeps exact
 /// terms instant. Falls back to keyword-only if the embedding model is
 /// unavailable.
+@MainActor
 final class HelpSearchModel: ObservableObject {
     @Published private(set) var results: [HelpTopic] = []
 
@@ -446,16 +457,20 @@ final class HelpSearchModel: ObservableObject {
             for topic in HelpCatalog.topics {
                 vectors[topic.id] = Self.embeddingTexts(for: topic).compactMap { emb.vector(for: $0) }
             }
+            nonisolated(unsafe) let loadedEmbedding = emb
+            let builtVectors = vectors
             DispatchQueue.main.async {
-                self?.embedding = emb
-                self?.topicVectors = vectors
+                MainActor.assumeIsolated {
+                    self?.embedding = loadedEmbedding
+                    self?.topicVectors = builtVectors
+                }
             }
         }
     }
 
     /// One embedding per title and per body sentence — a long body diluted
     /// into a single vector ranks poorly; max-over-sentences discriminates.
-    static func embeddingTexts(for topic: HelpTopic) -> [String] {
+    nonisolated static func embeddingTexts(for topic: HelpTopic) -> [String] {
         var texts = [topic.title]
         texts += topic.body.split(separator: ".").map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { $0.count > 15 }
@@ -467,7 +482,7 @@ final class HelpSearchModel: ObservableObject {
     }
 
     /// Pure scoring core (static + injectable for tests).
-    static func search(_ query: String, embedding: NLEmbedding?, vectors: [String: [[Double]]]) -> [HelpTopic] {
+    nonisolated static func search(_ query: String, embedding: NLEmbedding?, vectors: [String: [[Double]]]) -> [HelpTopic] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard q.count >= 2 else { return [] }
 
@@ -500,7 +515,7 @@ final class HelpSearchModel: ObservableObject {
         return scored.sorted { $0.score > $1.score }.map(\.topic)
     }
 
-    static func cosine(_ a: [Double], _ b: [Double]) -> Double {
+    nonisolated static func cosine(_ a: [Double], _ b: [Double]) -> Double {
         guard a.count == b.count, !a.isEmpty else { return 0 }
         var dot = 0.0, na = 0.0, nb = 0.0
         for i in a.indices { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }

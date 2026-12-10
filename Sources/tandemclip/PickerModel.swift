@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 // MARK: - Model
 
+@MainActor
 final class PickerModel: ObservableObject {
     /// Quick content-type filter for the RECENT list.
     enum ContentFilter: String, CaseIterable, Identifiable {
@@ -230,7 +231,9 @@ final class PickerModel: ObservableObject {
     func beginHover(_ item: HistoryItem) {
         hoverClear?.cancel()
         hoverWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.hoverItem = item }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.hoverItem = item }
+        }
         hoverWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
@@ -250,8 +253,10 @@ final class PickerModel: ObservableObject {
     private func scheduleHoverClear(matching id: String?) {
         hoverClear?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.cardHovering else { return }
-            if id == nil || self.hoverItem?.id == id { self.hoverItem = nil }
+            MainActor.assumeIsolated {
+                guard let self, !self.cardHovering else { return }
+                if id == nil || self.hoverItem?.id == id { self.hoverItem = nil }
+            }
         }
         hoverClear = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.30, execute: work)
@@ -263,6 +268,8 @@ final class PickerModel: ObservableObject {
     @Published private(set) var summaries: [String: String] = [:]
     @Published private(set) var summarizingHash: String?
     /// Controller-provided; nil when AI isn't configured.
+    /// Whether a clip may go to the AI endpoint (Secret guard, held secret).
+    var isAIEligible: ((HistoryItem) -> Bool)?
     var makeSummaryStream: ((String) -> AsyncThrowingStream<String, Error>?)?
     /// Engine-owned auto-translations of incoming clips, by hash.
     var translationLookup: ((String) -> String?)?
@@ -324,6 +331,10 @@ final class PickerModel: ObservableObject {
               let text = item.snapshot.plainText else { return }
         guard !privacyHold else {
             flashDrop("Privacy hold is on (✋). AI calls are paused.", isError: true)
+            return
+        }
+        guard isAIEligible?(item) ?? true else {
+            flashDrop("Secret guard: this clip looks like a credential, so it isn't sent to AI.", isError: true)
             return
         }
         guard let stream = makeSummaryStream?(text) else {
@@ -403,7 +414,9 @@ final class PickerModel: ObservableObject {
         dropMessage = message
         dropIsError = isError
         dropClear?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.dropMessage = nil }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.dropMessage = nil }
+        }
         dropClear = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
     }

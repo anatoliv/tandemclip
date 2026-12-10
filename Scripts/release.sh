@@ -314,21 +314,48 @@ MSG
 fi
 
 # 0d. Run the artifact-independent half of the release gate NOW, before the build.
-#     A missing changelog entry or a non-increasing build number is knowable in
-#     one second; discovering it at step 4d costs a full build plus notarization
-#     first. Same script, same rules — just the checks that need no DMG.
+#     Reuse a valid gate receipt for this exact commit when available; on any
+#     refusal, print the reason and run preflight as before.
 echo "==> Preflight gate (Scripts/check-release.sh, artifact-independent checks)"
-PREFLIGHT_ONLY=1 Scripts/check-release.sh || {
-    echo "error: preflight gate failed — nothing built. Fix the above and re-run." >&2
-    exit 1
-}
+if [[ -x Scripts/gate-receipt.sh ]] && RECEIPT_MSG="$(Scripts/gate-receipt.sh check . --needs preflight 2>&1)"; then
+    echo "    $RECEIPT_MSG"
+else
+    [[ -n "${RECEIPT_MSG:-}" ]] && echo "    $RECEIPT_MSG"
+    PREFLIGHT_ONLY=1 Scripts/check-release.sh || {
+        echo "error: preflight gate failed — nothing built. Fix the above and re-run." >&2
+        exit 1
+    }
+fi
 
-# 1. Build + sign + notarize + staple the .app (reuses make-app.sh).
+# 1. Build + sign the .app (reuses make-app.sh with NOTARY_PROFILE="" so
+#    mac-app-host is never held while Apple notarizes the app archive).
+RELEASE_HOST_LOCKED=0
+release_lock_acquire() {
+    if [[ -f Scripts/native-lock.sh && "${RELEASE_HOST_LOCKED:-0}" == "0" ]]; then
+        if ! declare -F native_lock_acquire >/dev/null 2>&1; then
+            # shellcheck source=Scripts/native-lock.sh
+            . Scripts/native-lock.sh
+        fi
+        TANDEMCLIP_GATE_LOCK_PRIORITY=release native_lock_acquire mac-app-host release "$PWD/.build"
+        RELEASE_HOST_LOCKED=1
+        trap 'native_lock_release_all' EXIT
+        trap 'native_lock_release_all; exit 130' INT
+        trap 'native_lock_release_all; exit 143' TERM
+    fi
+}
+release_lock_release() {
+    if [[ "${RELEASE_HOST_LOCKED:-0}" == "1" ]]; then
+        native_lock_release mac-app-host
+        RELEASE_HOST_LOCKED=0
+        trap - EXIT INT TERM
+    fi
+}
+release_lock_acquire
 BUILD_REQUIRES_CRASHBOX="$PUBLISH"
 if [[ "$PREPARE_RELEASE" == "1" ]]; then
     BUILD_REQUIRES_CRASHBOX=1
 fi
-REQUIRE_CRASHBOX="$BUILD_REQUIRES_CRASHBOX" IDENTITY="$IDENTITY" NOTARY_PROFILE="$NOTARY_PROFILE" ./Scripts/make-app.sh
+REQUIRE_CRASHBOX="$BUILD_REQUIRES_CRASHBOX" IDENTITY="$IDENTITY" NOTARY_PROFILE="" ./Scripts/make-app.sh
 
 mkdir -p "$DIST"
 rm -f "$DMG"
@@ -369,6 +396,32 @@ MSG
     exit 1
 fi
 
+# 1c. Notarize + staple the .app. Zip while holding mac-app-host, then release
+#     the lock BEFORE submitting to Apple so remote notarization waits never
+#     block concurrent local native work. Re-acquire for stapling + DMG build.
+if [[ -n "$NOTARY_PROFILE" ]]; then
+    if [[ -z "$IDENTITY" ]]; then
+        echo "error: NOTARY_PROFILE set but no IDENTITY — an ad-hoc build cannot be notarized." >&2
+        exit 1
+    fi
+    echo "==> Notarizing app (profile: ${NOTARY_PROFILE})"
+    APP_ZIP="build/${APP_NAME}.zip"
+    ditto -c -k --keepParent "$APP" "$APP_ZIP"
+    release_lock_release
+    . Scripts/release-kit/lib/notarize.sh
+    if ! rk_notarize "$APP_ZIP" "$NOTARY_PROFILE"; then
+        echo "error: app notarization failed (diagnosis above). Nothing was packaged or published." >&2
+        rm -f "$APP_ZIP"
+        exit 1
+    fi
+    rm -f "$APP_ZIP"
+    release_lock_acquire
+    echo "==> Stapling app"
+    xcrun stapler staple "$APP"
+    xcrun stapler validate "$APP" && echo "    staple validated"
+    spctl --assess --type execute --verbose "$APP" 2>&1 | sed 's/^/    gatekeeper: /' || true
+fi
+
 # 2. Stage the DMG (app + /Applications drop target) and build it.
 echo "==> Building DMG $DMG"
 STAGE="build/dmg-stage"
@@ -387,6 +440,7 @@ if ! hdiutil verify "$DMG" >/dev/null 2>&1; then
     echo "       Rebuild it (delete dist/ and re-run); do not retry notarization." >&2
     exit 1
 fi
+release_lock_release
 
 # 3. Sign → notarize → staple the DMG (order matters).
 if [[ -n "$IDENTITY" ]]; then

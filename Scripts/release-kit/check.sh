@@ -21,7 +21,7 @@ for t in "$KIT"/tests/test-*.sh; do
     echo "  $summary"
   else
     fail=1
-    printf '%s\n' "$out" | grep -E '^FAIL' | sed 's/^/  /'
+    printf '%s\n' "$out" | grep -E '^(FAIL|NOTE)' | sed 's/^/  /'
     echo "  $summary"
   fi
 done

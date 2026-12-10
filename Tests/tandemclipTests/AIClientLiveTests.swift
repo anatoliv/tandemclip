@@ -6,7 +6,7 @@ import Darwin
 /// path (URLSession.bytes) instead of a stubbed closure — closing the
 /// "engine builds its own client, untested end to end" gap. Captures the
 /// inbound request so tests can assert the actual bytes we send.
-private final class MiniHTTPServer {
+private final class MiniHTTPServer: @unchecked Sendable {
     private var listenFD: Int32 = -1
     private(set) var port: UInt16 = 0
     private let respond: (String) -> String

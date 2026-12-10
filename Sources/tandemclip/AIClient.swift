@@ -104,11 +104,20 @@ struct AIClient {
             guard let host = url.host?.lowercased() else { return false }
             if host == "localhost" || host == "127.0.0.1" || host == "::1" { return true }
             if host.hasSuffix(".local") { return true }
-            if host.hasPrefix("10.") || host.hasPrefix("192.168.") { return true }
-            if host.hasPrefix("172."),
-               let second = host.split(separator: ".").dropFirst().first.flatMap({ Int($0) }),
-               (16...31).contains(second) { return true }
-            return false
+            // RFC 1918 only as an IP literal: "10.example.com" is a public name.
+            let octets = host.split(separator: ".", omittingEmptySubsequences: false)
+            guard octets.count == 4 else { return false }
+            let nums = octets.compactMap { o -> Int? in
+                // No leading zeros: "010" may be read as octal by some resolvers.
+                guard !o.isEmpty, o.count <= 3, o.allSatisfy(\.isASCII), o.allSatisfy(\.isNumber),
+                      o.count == 1 || o.first != "0",
+                      let v = Int(o), v <= 255 else { return nil }
+                return v
+            }
+            guard nums.count == 4 else { return false }
+            return nums[0] == 10
+                || (nums[0] == 192 && nums[1] == 168)
+                || (nums[0] == 172 && (16...31).contains(nums[1]))
         default: return false
         }
     }
@@ -499,7 +508,7 @@ struct AIProviderPreset: Identifiable {
     static let all: [AIProviderPreset] = [
         .init(id: "openai-chatgpt", name: "ChatGPT Plus/Pro (sign in without an API key)",
               endpoint: "https://chatgpt.com/backend-api/codex/responses",
-              model: "gpt-5.4-mini", authMode: .codexOAuth),
+              model: "gpt-5.5", authMode: .codexOAuth),
         .init(id: "openai", name: "OpenAI (gpt-4o-mini, paid)",
               endpoint: "https://api.openai.com/v1/chat/completions",
               model: "gpt-4o-mini"),

@@ -89,6 +89,19 @@ echo 'version "1.2"' >"$R2/cask.rb"
 ( cd "$R2" && rk_record_release 1.2 "publish 1.2" cask.rb >/dev/null 2>"$WORK/err" ); rc=$?
 [ "$rc" = 1 ] && [ -z "$(o2_tag v1.2)" ] && ok "a trunk that moved is refused, and nothing is tagged" || bad "moved trunk: rc=$rc tag=$(o2_tag v1.2)"
 grep -q "live but its publish commit is not on main" "$WORK/err" && ok "and it says what is live and what to do" || bad "no explanation: $(cat "$WORK/err")"
+# A corrupt index: HEAD resolves but git status exits 128 and prints nothing. That is an
+# unreadable tree, not an unchanged cask: nothing may be pushed or tagged.
+git clone -q "$WORK/o2.git" "$WORK/r3" 2>/dev/null
+R3="$WORK/r3"; main_before="$(o2_main)"
+echo 'version "1.3"' >"$R3/cask.rb"
+printf 'not an index' >"$R3/.git/index"
+( cd "$R3" && rk_record_release 1.3 "publish 1.3" cask.rb >/dev/null 2>"$WORK/err" ); rc=$?
+if [ "$rc" = 1 ] && grep -q "git status failed" "$WORK/err" && [ -z "$(o2_tag v1.3)" ] && [ "$(o2_main)" = "$main_before" ]; then
+  ok "a tree git cannot read is refused, and nothing is pushed or tagged"
+else
+  bad "a failed git status read as nothing to commit: rc=$rc tag=$(o2_tag v1.3) err=$(cat "$WORK/err")"
+fi
+
 ( cd "$R2" && rk_record_release 1.2 "" cask.rb >/dev/null 2>&1 ); [ $? = 2 ] && ok "a missing message is a usage error" || bad "empty message accepted"
 ( cd "$R2" && rk_record_release 1.2 "publish" >/dev/null 2>&1 ); [ $? = 2 ] && ok "no paths is a usage error" || bad "no paths accepted"
 

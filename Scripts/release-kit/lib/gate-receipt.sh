@@ -115,7 +115,7 @@ rk_gate_receipt() (
         RC_COMMIT="$head" RC_DIGEST="$(_rk_gate_digest "$repo")" RC_XCODE="$(_rk_tool_version)" \
         RC_CLEAN="$clean" RC_COUNTS="$counts" RC_SKIPS="$skips" \
         RC_REPO="$(cd "$repo" && pwd -P)" RC_ROLE="$(_rk_checkout_role "$repo")" \
-        RC_CONFIGS="$(_rk_config_digests "$repo")" python3 -c '
+        RC_CONFIGS="$(_rk_config_digests "$repo")" python3 -I -c '
 import json, os, datetime
 e = os.environ
 print(json.dumps({
@@ -171,7 +171,7 @@ print(json.dumps({
         RC_REQUIRE_CLEAN="$require_clean" RC_NEEDS="$needs" RC_CONFIGS="$(_rk_config_digests "$repo")" \
         RC_ALLOW_SKIPS="${!skips_var:-}" RC_ANY_CHECKOUT="${!any_var:-}" RC_ROLES="$roles" \
         RC_PREFIX="$prefix" RC_SCRIPT="$script" RC_TOOL="$tool_label" \
-        RC_LABELS="${RK_GATE_COUNT_LABELS:-}" python3 -c '
+        RC_LABELS="${RK_GATE_COUNT_LABELS:-}" python3 -I -c '
 import json, os, sys
 e = os.environ
 try:

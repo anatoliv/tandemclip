@@ -59,8 +59,9 @@ run() {  # run <mode> [VAR=value...]: source the module and call it in a clean s
   local mode="$1"; shift
   : >"$CALLS"; : >"$KILLS"; : >"$CHILD"
   # The test's own outer limit: a module that fails to bound an attempt must fail this
-  # test in seconds, not hang it for the stub's 300s sleep.
-  "$REAL" -k 5 30 env "$@" TMPDIR="$WORK" PATH="$STUBS:/usr/bin:/bin" XCRUN_MODE="$mode" RK_NOTARIZE_ATTEMPT_SECONDS=1 \
+  # test in a minute, not hang it for the stub's 300s sleep. A minute, not less: three 1s
+  # attempts with their start-up and the clock's probe take 5s at load 100.
+  "$REAL" -k 5 60 env "$@" TMPDIR="$WORK" PATH="$STUBS:/usr/bin:/bin" XCRUN_MODE="$mode" RK_NOTARIZE_ATTEMPT_SECONDS=1 \
     bash -c '. "$1"; rk_notarize "$2" prof' _ "$SUBJECT" "$DMG" >"$WORK/out" 2>&1
 }
 
@@ -73,7 +74,7 @@ sleep 0.2
 start=$SECONDS; run hang; rc=$?; took=$((SECONDS-start))
 [ "$rc" = 1 ] && ok "three hung attempts fail closed" || bad "hung attempts returned $rc, want 1"
 [ "$(count "$CALLS")" = 3 ] && ok "exactly three attempts are made" || bad "attempts: $(count "$CALLS")"
-[ "$took" -lt 20 ] && ok "each attempt is bounded by the clock (${took}s for three 1s attempts)" || bad "three 1s attempts took ${took}s"
+[ "$took" -lt 40 ] && ok "each attempt is bounded by the clock (${took}s for three 1s attempts)" || bad "three 1s attempts took ${took}s"
 grep -q "notarytool history --keychain-profile prof" "$WORK/out" && ok "the failure prints the history diagnosis" || bad "no diagnosis in: $(head -c 300 "$WORK/out")"
 
 # 2. The clock reaps the child it started.
@@ -117,6 +118,15 @@ alive=0; while read -r p; do kill -0 "$p" 2>/dev/null && alive=$((alive+1)); don
   || bad "stubborn: rc=$rc calls=$(count "$CALLS") alive=$alive out=$(head -c 500 "$WORK/out")"
 run hang RK_NOTARIZE_ATTEMPTS=5; [ "$(count "$CALLS")" = 5 ] && ok "RK_NOTARIZE_ATTEMPTS sets the attempt count" || bad "5 attempts wanted, got $(count "$CALLS")"
 [ -z "$(find "$WORK" -maxdepth 1 -name 'rk-notary-verdict.*')" ] && ok "no verdict file is left behind" || bad "verdict files left: $(ls "$WORK")"
+
+# A module of the same name in the working directory (a checkout's own json.py) is never
+# imported: the module runs python3 -I. The planted copy marks its import and stops.
+mkdir -p "$WORK/planted"
+printf 'import os\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), "imported"), "w").close()\nraise SystemExit("planted %s.py was imported")\n' json >"$WORK/planted/json.py"
+( cd "$WORK/planted" && run invalid ); rc=$?
+[ "$rc" = 1 ] && grep -q "verdict Invalid (submission stub-0002)" "$WORK/out" && [ ! -e "$WORK/planted/imported" ] \
+  && ok "a json.py in the working directory is not imported when the verdict is read" \
+  || bad "a planted json.py was imported or the verdict was lost: rc=$rc out=$(head -c 400 "$WORK/out")"
 
 # 5. Bad arguments submit nothing.
 : >"$CALLS"

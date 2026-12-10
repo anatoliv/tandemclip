@@ -5,13 +5,14 @@ import AppKit
 /// "Apply incoming clips automatically": in Manual mode, an incoming broadcast
 /// lands on the clipboard without a pull when the option is on, and is ignored
 /// (as before) when off. Engine-level via the transport callback; no network.
+@MainActor
 final class AutoApplyTests: XCTestCase {
     private var engine: SyncEngine!
     private var savedItems: [NSPasteboardItem] = []
     private var savedTrustedDevices: [String: String] = [:]
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         savedItems = (NSPasteboard.general.pasteboardItems ?? []).map { item in
             let copy = NSPasteboardItem()
             for t in item.types {
@@ -28,13 +29,13 @@ final class AutoApplyTests: XCTestCase {
         engine.config.mode = .manual
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         engine.config.autoApplyIncoming = false
         engine.config.mode = .mirror
         engine.config.trustedDevices = savedTrustedDevices
         NSPasteboard.general.clearContents()
         if !savedItems.isEmpty { NSPasteboard.general.writeObjects(savedItems) }
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func incomingClip(_ text: String) -> Message {

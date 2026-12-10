@@ -89,6 +89,7 @@ fi
 # minutes) before anyone finds out. The checks below compare against the built
 # DMG and can only run afterwards. One file, one source of truth, two moments.
 if [[ "${PREFLIGHT_ONLY:-}" == "1" ]]; then
+    PREFLIGHT_START_HEAD="$(git rev-parse HEAD 2>/dev/null || true)"
     PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-crashbox-artifact-receipt.py
     if [[ -f Scripts/test-upload-dsym.py ]]; then
         PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-upload-dsym.py
@@ -106,6 +107,16 @@ if [[ "${PREFLIGHT_ONLY:-}" == "1" ]]; then
     if [[ -f Scripts/test-publish-repo.py ]]; then
         PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-publish-repo.py
     fi
+    if [[ -f Scripts/lint-public-safe.sh ]]; then
+        if git rev-parse --verify -q origin/main >/dev/null 2>&1; then
+            bash Scripts/lint-public-safe.sh --diff origin/main
+        else
+            bash Scripts/lint-public-safe.sh
+        fi
+    fi
+    if [[ -f Scripts/test-release-adoption.sh ]]; then
+        bash Scripts/test-release-adoption.sh
+    fi
     PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-package-dsym.py
     PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-dsym-source-proof.py
     # The untracked private backup script: a branch only behind the remote is covered,
@@ -114,6 +125,12 @@ if [[ "${PREFLIGHT_ONLY:-}" == "1" ]]; then
     # The release kit: its pin (the vendored copy is exactly the version it claims) and
     # every kit test, run on these exact bytes. Seconds.
     bash Scripts/release-kit/check.sh
+    # Record a reusable gate receipt on a clean tree whose HEAD did not move during the gate.
+    if [[ "${TANDEMCLIP_SKIP_GATE_RECEIPT:-0}" != "1" && -x Scripts/gate-receipt.sh ]] \
+       && [[ -n "$PREFLIGHT_START_HEAD" && "$(git rev-parse HEAD 2>/dev/null || true)" == "$PREFLIGHT_START_HEAD" ]] \
+       && [[ -z "$(git status --porcelain --untracked-files=normal 2>/dev/null || echo dirty)" ]]; then
+        Scripts/gate-receipt.sh write . --clean "${CLEAN:-0}" --count "preflight=ok" || true
+    fi
     echo "preflight ok: $VERSION ($BUILD_NUM) — push hook, changelog, build number, design tokens"
     exit 0
 fi

@@ -1,6 +1,7 @@
 import XCTest
 @testable import tandemclip
 
+@MainActor
 final class LooseEndsTests: XCTestCase {
     private func makeFolder(files: [(String, Int)]) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
@@ -58,6 +59,17 @@ final class LooseEndsTests: XCTestCase {
         XCTAssertFalse(ok("http://api.example.com/v1/chat/completions"), "key would cross the internet in the clear")
         XCTAssertFalse(ok("http://172.10.1.9:8080/x"), "172.10.x is public space")
         XCTAssertFalse(ok("ftp://example.com/x"))
+        // Security F7 (2026-12-09 review): private ranges count only as IP
+        // literals; a hostname that merely starts with "10." is public.
+        XCTAssertFalse(ok("http://10.example.com/v1"))
+        XCTAssertFalse(ok("http://192.168.evil.net/v1"))
+        XCTAssertFalse(ok("http://172.16.attacker.com/v1"))
+        XCTAssertFalse(ok("http://10.1.2/v1"), "not a full dotted quad")
+        XCTAssertTrue(ok("http://10.0.0.5:8080/v1"))
+        XCTAssertTrue(ok("http://172.31.0.5/v1"))
+        XCTAssertFalse(ok("http://010.0.0.5/v1"), "leading zero: may be read as octal")
+        XCTAssertFalse(ok("http://10.00.0.5/v1"))
+        XCTAssertTrue(ok("http://10.0.0.0/v1"), "a lone zero is fine")
     }
 
     func testPrivacyHoldPausesAICleanup() {

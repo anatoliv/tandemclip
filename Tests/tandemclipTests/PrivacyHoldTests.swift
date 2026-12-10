@@ -4,19 +4,20 @@ import XCTest
 /// Privacy hold: while on, nothing of ours goes out — local copies aren't
 /// broadcast and drop-shares are refused — but local capture (history) and
 /// receiving keep working. Engine-level, no network (transport never started).
+@MainActor
 final class PrivacyHoldTests: XCTestCase {
     private var engine: SyncEngine!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         engine = SyncEngine(config: Config())
         engine.config.historyEnabled = true
         engine.config.privacyHold = false
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         engine.config.privacyHold = false
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func copyLocally(_ text: String) -> String {

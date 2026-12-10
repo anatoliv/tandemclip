@@ -58,7 +58,7 @@ final class CodexAuthManager: ObservableObject {
 
         let pkce = CodexOAuth.PKCE.generate()
         let state = CodexOAuth.generateState()
-        let server = CodexCallbackServer()
+        let server = CodexCallbackServer(expectedState: state)
         callbackServer = server
 
         let listenTask = Task { try await server.awaitCallback() }
@@ -163,7 +163,10 @@ final class CodexAuthManager: ObservableObject {
 
     private func persist(_ fresh: CodexOAuth.Tokens) throws {
         let data = try JSONEncoder().encode(fresh)
-        KeychainStore.setData(Self.keychainAccount, data)
+        if !KeychainStore.setData(Self.keychainAccount, data) {
+            // Still usable this session; it just won't survive a relaunch.
+            Log.error("ChatGPT sign-in: Keychain write failed — you'll need to sign in again after relaunch")
+        }
         tokens = fresh
         applyClaims(from: fresh)
         // A fresh token landed (sign-in OR successful refresh) — the OAuth

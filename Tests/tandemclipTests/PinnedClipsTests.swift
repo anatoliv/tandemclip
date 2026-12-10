@@ -1,6 +1,7 @@
 import XCTest
 @testable import tandemclip
 
+@MainActor
 final class PinnedClipsTests: XCTestCase {
     private func item(_ text: String) -> HistoryItem {
         let snap = ClipSnapshot(parts: [.text: Data(text.utf8)])

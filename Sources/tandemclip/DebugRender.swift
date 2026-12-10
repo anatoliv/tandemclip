@@ -16,6 +16,7 @@ import SwiftUI
 ///   TANDEMCLIP_RENDER_PICKER=list \
 ///   TANDEMCLIP_RENDER_OUT=/tmp/picker-list.png \
 ///   .build/debug/tandemclip
+@MainActor
 enum DebugRender {
     /// Returns true (and never actually returns — the app terminates after the
     /// screenshot) when the env var requested a render; false otherwise so the

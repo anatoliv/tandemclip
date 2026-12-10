@@ -122,33 +122,47 @@ final class CrashReportingStartTests: XCTestCase {
     /// against a stand-in that sets up the way the SDK does: `dispatch_async`
     /// on the main queue from the calling thread.
     func testTheMainQueueWaitSeesSetupQueuedBeforeIt() {
+        final class Box<T>: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: T
+            init(_ initial: T) { value = initial }
+            func set(_ v: T) { lock.withLock { value = v } }
+            func get() -> T { lock.withLock { value } }
+        }
         let enabled = Flag()
         let done = expectation(description: "start finished")
-        var result: Result<Void, Error>?
+        let result = Box<Result<Void, Error>?>(nil)
         let dsn = self.dsn
         DispatchQueue.global().async {
-            result = Result {
+            result.set(Result {
                 try CrashReporting.startReporter(dsn: dsn,
                                                  start: { _ in DispatchQueue.main.async { enabled.set() } },
                                                  waitForSetup: { CrashReporting.mainQueueCaughtUp(within: 5) },
                                                  isEnabled: { enabled.get() })
-            }
+            })
             done.fulfill()
         }
         wait(for: [done], timeout: 10)
-        XCTAssertNoThrow(try XCTUnwrap(result).get())
+        XCTAssertNoThrow(try XCTUnwrap(result.get()).get())
     }
 
     func testTheMainQueueWaitGivesUpWhenTheMainThreadIsStuck() {
+        final class Box<T>: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: T
+            init(_ initial: T) { value = initial }
+            func set(_ v: T) { lock.withLock { value = v } }
+            func get() -> T { lock.withLock { value } }
+        }
         let finished = DispatchSemaphore(value: 0)
-        var caughtUp: Bool?
+        let caughtUp = Box<Bool?>(nil)
         DispatchQueue.global().async {
-            caughtUp = CrashReporting.mainQueueCaughtUp(within: 0.2)
+            caughtUp.set(CrashReporting.mainQueueCaughtUp(within: 0.2))
             finished.signal()
         }
         // Hold the main thread, as a hung launch would, until the wait gives up.
         XCTAssertEqual(finished.wait(timeout: .now() + 5), .success)
-        XCTAssertEqual(caughtUp, false)
+        XCTAssertEqual(caughtUp.get(), false)
     }
 
     // MARK: The Options as shipped
@@ -192,22 +206,30 @@ final class CrashReportingStartTests: XCTestCase {
         let request = try SentryURLRequestFactory.envelopeRequest(with: local, data: Data(repeating: 0x41, count: 256))
         XCTAssertEqual(request.timeoutInterval, 15, "the SDK's per-request timeout this bound has to beat")
 
+        final class Box<T>: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: T
+            init(_ initial: T) { value = initial }
+            func set(_ v: T) { lock.withLock { value = v } }
+            func get() -> T { lock.withLock { value } }
+        }
         let done = expectation(description: "send gave up")
-        var failure: Error?
-        var elapsed: TimeInterval = .infinity
+        let failure = Box<Error?>(nil)
+        let elapsed = Box<TimeInterval>(.infinity)
         let began = Date()
         session.dataTask(with: request) { _, _, error in
-            elapsed = Date().timeIntervalSince(began)
-            failure = error
+            elapsed.set(Date().timeIntervalSince(began))
+            failure.set(error)
             done.fulfill()
         }.resume()
         wait(for: [done], timeout: CrashReporting.resourceTimeout + 10)
 
         XCTAssertGreaterThanOrEqual(listener.acceptedCount, 1, "the listener must have accepted the connection")
-        XCTAssertEqual((failure as? URLError)?.code, .timedOut)
+        XCTAssertEqual((failure.get() as? URLError)?.code, .timedOut)
         // Absolute, not relative to the setting: the intended bound is 5 s plus
         // one second of slack. The old 10 s setting measured about 10.9 s.
-        XCTAssertLessThanOrEqual(elapsed, 6, "gave up after \(elapsed) s")
+        let measured = elapsed.get()
+        XCTAssertLessThanOrEqual(measured, 6, "gave up after \(measured) s")
     }
 }
 

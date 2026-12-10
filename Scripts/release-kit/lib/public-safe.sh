@@ -81,7 +81,7 @@ rk_public_safe() (
     else
       git ls-files -z -co --exclude-standard
     fi ) >"$stage/keep"
-  python3 - "$mirror" "$stage/keep" <<'PY'
+  python3 -I - "$mirror" "$stage/keep" <<'PY'
 import os, sys, unicodedata
 def nfc(p):
     return unicodedata.normalize("NFC", os.fsdecode(p))

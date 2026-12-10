@@ -1,6 +1,7 @@
 import XCTest
 @testable import tandemclip
 
+@MainActor
 final class AICleanupTests: XCTestCase {
     // MARK: Client wire format
 
@@ -103,6 +104,12 @@ final class AICleanupTests: XCTestCase {
         XCTAssertFalse(AIClient.isAuthFailure(URLError(.timedOut)))
     }
 
+    func testCodexOAuthPresetDefaultsToGPT55() {
+        let preset = AIProviderPreset.all.first { $0.id == "openai-chatgpt" }
+        XCTAssertEqual(preset?.authMode, .codexOAuth)
+        XCTAssertEqual(preset?.model, "gpt-5.5")
+    }
+
     func testCodexDegradedReroutesToFallback() {
         let config = Config()
         let saved = (config.aiEnabled, config.aiAuthMode, config.aiModel,
@@ -114,7 +121,7 @@ final class AICleanupTests: XCTestCase {
         }
         config.aiEnabled = true
         config.aiAuthMode = .codexOAuth
-        config.aiModel = "gpt-5.4-mini"
+        config.aiModel = "gpt-5.5"
         config.aiFallbackEndpoint = "https://api.openai.com/v1/chat/completions"
         config.aiFallbackModel = "gpt-4o-mini"
 

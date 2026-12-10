@@ -21,6 +21,12 @@ API = f"https://api.github.com/repos/{REPOSITORY}"
 DOWNLOAD = f"https://github.com/{REPOSITORY}/releases/download"
 WEBSITE_CASK = 'https://tandemclip.com/TandemClip_#{version.csv.first}_aarch64.dmg'
 GITHUB_CASK = DOWNLOAD + '/v#{version.csv.first}/TandemClip_#{version.csv.first}_aarch64.dmg'
+SPARKLE_LIVECHECK = re.compile(
+    r'^  livecheck do\n'
+    r'    url "https://tandemclip\.com/appcast\.xml"\n'
+    r'    strategy :sparkle\n'
+    r'  end$', re.MULTILINE
+)
 VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\Z", re.ASCII)
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
@@ -51,6 +57,10 @@ def one_field(text, key):
 
 
 def parse_cask(text):
+    # The real cask has a second url inside its explicit Sparkle livecheck.
+    # Ignore only that known block, not any similarly indented extra field.
+    text, livechecks = SPARKLE_LIVECHECK.subn("", text)
+    require(livechecks <= 1, "ambiguous cask Sparkle livecheck")
     return tuple(one_field(text, k) for k in ("version", "sha256", "url"))
 
 

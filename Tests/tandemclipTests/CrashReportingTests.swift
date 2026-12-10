@@ -121,26 +121,29 @@ final class CrashReportingTests: XCTestCase {
     /// The real request path in this process, where the reporter never started:
     /// it must refuse and never call the crash.
     func testNativeTestCrashRequestRefusesWhenTheReporterDidNotStart() {
-        final class Crashed: @unchecked Sendable {
+        final class State: @unchecked Sendable {
             private let lock = NSLock()
-            private var value = false
-            func set() { lock.withLock { value = true } }
-            func get() -> Bool { lock.withLock { value } }
+            private var crashed = false
+            private var decision: CrashReporting.NativeTestCrash?
+            func markCrashed() { lock.withLock { crashed = true } }
+            func didCrash() -> Bool { lock.withLock { crashed } }
+            func setDecision(_ value: CrashReporting.NativeTestCrash) { lock.withLock { decision = value } }
+            func getDecision() -> CrashReporting.NativeTestCrash? { lock.withLock { decision } }
         }
-        let crashed = Crashed()
+        let state = State()
         let decided = expectation(description: "decided")
-        var decision: CrashReporting.NativeTestCrash?
-        CrashReporting.requestNativeTestCrash(request: "1", crash: { crashed.set() }) {
-            decision = $0
+        CrashReporting.requestNativeTestCrash(request: "1", crash: { state.markCrashed() }) {
+            state.setDecision($0)
             decided.fulfill()
         }
         wait(for: [decided], timeout: 5)
+        let decision = state.getDecision()
         guard case .refused = decision else { return XCTFail("expected a refusal, got \(String(describing: decision))") }
         // A crash is scheduled one second after the decision; give it time to show.
         let settle = expectation(description: "settle")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { settle.fulfill() }
         wait(for: [settle], timeout: 3)
-        XCTAssertFalse(crashed.get())
+        XCTAssertFalse(state.didCrash())
     }
 
     // MARK: Never in tests

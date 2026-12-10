@@ -5,12 +5,13 @@ import AppKit
 /// Received-file cache: configurable cap, oldest-first eviction, and
 /// protection of the clip whose URLs are currently on the pasteboard.
 /// Runs against an injected temp root — never the real cache.
+@MainActor
 final class ReceivedCacheTests: XCTestCase {
     private var root: URL!
     private var savedItems: [NSPasteboardItem] = []
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("tandemclip-cache-tests-\(UUID().uuidString)", isDirectory: true)
         savedItems = (NSPasteboard.general.pasteboardItems ?? []).map { item in
@@ -22,11 +23,11 @@ final class ReceivedCacheTests: XCTestCase {
         }
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         try? FileManager.default.removeItem(at: root)
         NSPasteboard.general.clearContents()
         if !savedItems.isEmpty { NSPasteboard.general.writeObjects(savedItems) }
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeWatcher(capBytes: Int) -> ClipboardWatcher {

@@ -287,7 +287,7 @@ enum CrashReporting {
     /// does. A deliberate crash proves something only if the reporter is
     /// running to catch it, so it needs the start to have come up (`.started`)
     /// and the SDK to say it is enabled; otherwise it refuses and says why.
-    enum NativeTestCrash: Equatable {
+    enum NativeTestCrash: Equatable, Sendable {
         case notRequested
         case refused(String)
         case crash
@@ -306,8 +306,8 @@ enum CrashReporting {
     /// known, then crashes a second later on the main thread or logs a refusal.
     /// `crash` and `decided` exist so a test can drive this without crashing.
     static func requestNativeTestCrash(request: String?,
-                                       crash: @escaping () -> Void = { tandemclipCrashboxTestCrash() },
-                                       decided: ((NativeTestCrash) -> Void)? = nil) {
+                                       crash: @escaping @Sendable () -> Void = { tandemclipCrashboxTestCrash() },
+                                       decided: (@Sendable (NativeTestCrash) -> Void)? = nil) {
         guard request != nil else { return }
         queue.async {
             let decision = nativeTestCrash(request: request,

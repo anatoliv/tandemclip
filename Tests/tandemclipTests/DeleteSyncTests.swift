@@ -2,13 +2,14 @@ import XCTest
 import AppKit
 @testable import tandemclip
 
+@MainActor
 final class DeleteSyncTests: XCTestCase {
     // Deleting the current clip clears the system pasteboard — preserve the
     // user's clipboard across these tests.
     private var savedItems: [NSPasteboardItem] = []
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         savedItems = (NSPasteboard.general.pasteboardItems ?? []).map { item in
             let copy = NSPasteboardItem()
             for t in item.types {
@@ -18,10 +19,10 @@ final class DeleteSyncTests: XCTestCase {
         }
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         NSPasteboard.general.clearContents()
         if !savedItems.isEmpty { NSPasteboard.general.writeObjects(savedItems) }
-        super.tearDown()
+        try await super.tearDown()
     }
     /// A delete is a signed action keyed by hash — tampering with the hash must
     /// invalidate the signature, or a MITM could redirect a deletion at a

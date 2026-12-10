@@ -6,6 +6,7 @@ import XCTest
 ///   OLLAMA=1 swift test --filter AILiveEndpointVerify
 /// Skips itself when OLLAMA isn't set so CI/normal runs never depend on it.
 /// Uses only synthetic text; nothing from the real clipboard.
+@MainActor
 final class AILiveEndpointVerify: XCTestCase {
     private let endpoint = "http://localhost:11434/v1/chat/completions"
     private let model = "llama3.2:latest"
@@ -92,7 +93,7 @@ final class AILiveEndpointVerify: XCTestCase {
             while m.summarizingHash != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
             e.fulfill()
         }
-        wait(for: [e], timeout: 90)
+        await fulfillment(of: [e], timeout: 90)
         print("── SUMMARY:", m.summaries[long.hash] ?? "(none)")
         XCTAssertNotNil(m.summaries[long.hash])
         XCTAssertGreaterThan(m.summaries[long.hash]?.count ?? 0, 10)
@@ -116,7 +117,7 @@ final class AILiveEndpointVerify: XCTestCase {
             while m.askBusy { try? await Task.sleep(nanoseconds: 100_000_000) }
             e.fulfill()
         }
-        wait(for: [e], timeout: 90)
+        await fulfillment(of: [e], timeout: 90)
         print("── ASK answer:", m.askAnswer ?? "(none)")
         print("── ASK sources:", m.askSources)
         XCTAssertTrue(m.askAnswer?.contains("4471") == true, "should find the code in the clips")

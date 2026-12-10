@@ -32,6 +32,7 @@ enum AppTheme: String, CaseIterable, Identifiable {
 
     /// Apply app-wide. Safe to call repeatedly (idempotent); pass `.system`
     /// to hand appearance back to macOS.
+    @MainActor
     static func apply(_ theme: AppTheme) {
         NSApp.appearance = theme.appearance
     }

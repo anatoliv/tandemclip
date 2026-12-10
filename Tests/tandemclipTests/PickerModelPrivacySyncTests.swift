@@ -10,6 +10,7 @@ import XCTest
 /// firing `onPrivacyChange`, the re-seed would write config back to config in a
 /// loop, and a user's toggle could be undone by the notification it caused.
 /// Nothing else in the suite pins that, so it is pinned here.
+@MainActor
 final class PickerModelPrivacySyncTests: XCTestCase {
 
     private func makeModel() -> PickerModel {

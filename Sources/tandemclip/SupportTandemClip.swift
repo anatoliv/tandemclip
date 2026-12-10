@@ -66,6 +66,17 @@ struct TandemSupporter: Decodable, Identifiable, Hashable {
     let name: String
     let url: URL?
     var id: String { name }
+
+    private enum CodingKeys: String, CodingKey { case name, url }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        // Links open through the system URL handler: keep https only, so a
+        // tampered list can't point at file:, custom app schemes and the like.
+        let raw = try? c.decodeIfPresent(URL.self, forKey: .url)
+        url = raw?.scheme?.lowercased() == "https" ? raw : nil
+    }
 }
 
 private struct TandemSupporterList: Decodable {

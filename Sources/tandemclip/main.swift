@@ -19,9 +19,11 @@ if CommandLine.arguments.contains("--no-menubar") {
     // delay (lets the Manual pull path be exercised without a GUI menu click).
     if ProcessInfo.processInfo.environment["TANDEMCLIP_TEST_PULL"] != nil {
         Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { _ in
-            if let peer = engine.sortedPeers().first(where: { $0.clip.online }) {
-                Log.trace("app", "test-pull from \(peer.clip.name)")
-                engine.pull(from: peer.id)
+            MainActor.assumeIsolated {
+                if let peer = engine.sortedPeers().first(where: { $0.clip.online }) {
+                    Log.trace("app", "test-pull from \(peer.clip.name)")
+                    engine.pull(from: peer.id)
+                }
             }
         }
     }
@@ -30,8 +32,10 @@ if CommandLine.arguments.contains("--no-menubar") {
     // reconnect after a pairing-code change without a relaunch.
     if ProcessInfo.processInfo.environment["TANDEMCLIP_TEST_REKEY"] != nil {
         Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { _ in
-            Log.trace("app", "test-rekey: reloadPairing")
-            engine.reloadPairing()
+            MainActor.assumeIsolated {
+                Log.trace("app", "test-rekey: reloadPairing")
+                engine.reloadPairing()
+            }
         }
     }
 

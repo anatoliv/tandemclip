@@ -1,6 +1,7 @@
 import XCTest
 @testable import tandemclip
 
+@MainActor
 final class ChunkedTransferTests: XCTestCase {
     func testChunkerRoundTrip() {
         let payload = Data((0..<50_000).map { UInt8($0 % 251) })
@@ -81,5 +82,21 @@ final class ChunkedTransferTests: XCTestCase {
         chunk.chunkData = Data("evil!".utf8).base64EncodedString()
         XCTAssertNil(DeviceIdentity.verifiedPublicKey(for: chunk),
                      "signature must cover chunk bytes")
+
+        // And the engine must not act on it: deliver it the way Transport
+        // would (no verified key) with a trusted sender, and check nothing
+        // was buffered or applied.
+        let previous = engine.config.trustedDevices
+        var trusted = previous
+        trusted["d-test-peer"] = identity.publicKeyBase64
+        engine.config.trustedDevices = trusted
+        defer { engine.config.trustedDevices = previous }
+        let before = engine.history.count
+        engine.transport.onMessage?(chunk, DeviceIdentity.verifiedPublicKey(for: chunk))
+        let done = expectation(description: "delivery")
+        DispatchQueue.main.async { done.fulfill() }
+        wait(for: [done], timeout: 2)
+        XCTAssertTrue(engine.inboundChunks.isEmpty, "a tampered slice must not be buffered")
+        XCTAssertEqual(engine.history.count, before)
     }
 }

@@ -160,7 +160,8 @@ srv.serve_forever()
 PY
   STUB_PID=$!
   trap 'kill "$STUB_PID" 2>/dev/null; rm -rf "$WORK"' EXIT INT TERM
-  for _ in $(seq 50); do [ -s "$WORK/stub-port" ] && break; sleep 0.1; done
+  # Up to 30 s: Python's start-up on a loaded machine takes seconds; a ready server ends it.
+  end=$((SECONDS + 30)); until [ -s "$WORK/stub-port" ] || [ "$SECONDS" -ge "$end" ]; do sleep 0.1; done
   PORT="$(cat "$WORK/stub-port" 2>/dev/null)"
   printf '{"mcpServers":{"stubtracker":{"type":"http","url":"http://127.0.0.1:%s","headers":{"Authorization":"Bearer stub-secret-token"}}}}\n' "$PORT" >"$WORK/tracker.json"
   # A port nothing listens on: bind one, note it, close it.
@@ -175,9 +176,15 @@ PY
   }
 
   # 14. Reachable: filed as a quick task in the project named like the repo, with the token.
+  #     The filing runs in the checkout, whose own json.py is never imported (python3 -I):
+  #     the planted one marks its import and stops.
   : >"$STUB_LOG"
+  printf 'import os\nopen(os.path.join(os.path.dirname(os.path.abspath(__file__)), "imported"), "w").close()\nraise SystemExit("planted json.py was imported")\n' >"$WORK/rel/json.py"
   out="$(override "card case reachable" RELEASE_MAIN_GUARD_TRACKER=stubtracker RELEASE_MAIN_GUARD_TRACKER_CONFIG="$WORK/tracker.json")"; rc=$?
   expect_admitted "a reachable tracker gets the merge-back card filed" "$rc" "$out" "Filed in the task tracker as T-9999 in project Origin"
+  [ ! -e "$WORK/rel/imported" ] && ok "a json.py in the checkout is not imported when the card is filed" \
+    || bad "the card filing imported the checkout's json.py"
+  rm -f "$WORK/rel/json.py" "$WORK/rel/imported"
   filed="$(python3 -c 'import json,sys
 for l in open(sys.argv[1]):
     c = json.loads(l)

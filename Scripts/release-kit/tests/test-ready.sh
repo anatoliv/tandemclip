@@ -33,7 +33,7 @@ TOKEN="tok_THIS-MUST-NEVER-APPEAR-IN-OUTPUT"
 printf '{"token": "%s"}\n' "$TOKEN" >"$CRED/good.json"; chmod 600 "$CRED/good.json"
 printf '{"token": "%s"}\n' "$TOKEN" >"$CRED/loose.json"; chmod 644 "$CRED/loose.json"
 
-sleep 60 & STANDIN=$!
+sleep 600 & STANDIN=$!   # outlives a slow run; the EXIT trap ends it
 disown "$STANDIN" 2>/dev/null || true
 printf '%s\n%s\n%s\n%s\n%s\n' "$STANDIN" "$(ps -o lstart= -p "$STANDIN" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" \
   /tmp/another-checkout /tmp/app-dd gate >"$NATIVE_LOCK_HOST_FILE"

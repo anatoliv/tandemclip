@@ -6,11 +6,12 @@ import AppKit
 /// snapshot), independent of the auto-sync preference — that toggle gates
 /// broadcasting in SyncEngine, not capture. Regression for the silent no-op
 /// where a Finder file copy produced nothing at all.
+@MainActor
 final class FileCopyCaptureTests: XCTestCase {
     private var savedItems: [NSPasteboardItem] = []
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         // Preserve whatever the user had on the clipboard across the test.
         savedItems = (NSPasteboard.general.pasteboardItems ?? []).map { item in
             let copy = NSPasteboardItem()
@@ -21,10 +22,10 @@ final class FileCopyCaptureTests: XCTestCase {
         }
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         NSPasteboard.general.clearContents()
         if !savedItems.isEmpty { NSPasteboard.general.writeObjects(savedItems) }
-        super.tearDown()
+        try await super.tearDown()
     }
 
     private func makeTempFile(_ name: String, _ contents: String) -> URL {

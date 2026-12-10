@@ -2,6 +2,7 @@ import AppKit
 
 /// Menu-bar status + controls: mode, per-peer pull (Manual), pause, settings,
 /// and the pairing code.
+@MainActor
 final class MenuBarController: NSObject {
     private let statusItem: NSStatusItem
     private let config: Config

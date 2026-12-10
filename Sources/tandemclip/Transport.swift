@@ -16,7 +16,7 @@ struct PeerConnectionInfo {
 ///   code. A peer with the wrong code fails the handshake and never delivers a
 ///   message — so discovery alone grants nothing.
 /// - Framing: 4-byte big-endian length prefix + JSON body.
-final class Transport {
+final class Transport: @unchecked Sendable {
     private let config: Config
     private let queue = DispatchQueue(label: "tandemclip.transport")
 
@@ -41,10 +41,23 @@ final class Transport {
 
     // Reconnection state (all touched only on `queue`):
     private var visibleEndpoints: [String: NWEndpoint] = [:]  // key -> currently-advertised peer
+    private var visibleNames: [String: String] = [:]          // key -> advertised service name (device ID)
+    /// Concurrent outbound dials to services not named after a trusted device.
+    /// Anyone on the LAN can advertise the service; this keeps fake adverts
+    /// that stall TLS from taking every connection slot.
+    private let maxUntrustedDials = 4
     private var activeOutbound: Set<String> = []              // keys with a live/pending outbound dial
     private var outboundKey: [ObjectIdentifier: String] = [:] // conn -> its outbound endpoint key
-    private var dialStartedAt: [ObjectIdentifier: Double] = [:] // outbound conn -> dial time
-    private let dialDeadline: Double = 15                     // give up on a dial that never readies
+    private var dialStartedAt: [ObjectIdentifier: Double] = [:] // every conn -> start time (in or out)
+    private let dialDeadline: Double = 15                     // drop a conn that hasn't identified by then
+    /// Inbound connections not yet from a trusted Mac (no signed hello yet, or
+    /// a hello from a key this Mac hasn't approved) share this many slots, at
+    /// most `maxPendingPerHost` from one address. When they are full the
+    /// oldest is evicted rather than the newcomer refused, so a LAN host
+    /// holding idle sockets can't lock real peers out.
+    private let maxPendingInbound = 4
+    private let maxPendingPerHost = 2
+    private var inboundHost: [ObjectIdentifier: String] = [:] // inbound conn -> remote address
     private var reconnectTimer: DispatchSourceTimer?
 
     // Self-heal state for the listener/browser (touched only on `queue`). A
@@ -130,8 +143,9 @@ final class Transport {
             for conn in self.connections.values { conn.cancel() }
             self.connections.removeAll(); self.readyIDs.removeAll(); self.identity.removeAll()
             self.channelBindings.removeAll()
-            self.visibleEndpoints.removeAll(); self.activeOutbound.removeAll(); self.outboundKey.removeAll()
-            self.dialStartedAt.removeAll()
+            self.visibleEndpoints.removeAll(); self.visibleNames.removeAll()
+            self.activeOutbound.removeAll(); self.outboundKey.removeAll()
+            self.dialStartedAt.removeAll(); self.inboundHost.removeAll()
             self.notifyPeers()
             self.startListener()
             self.startBrowser()
@@ -192,6 +206,7 @@ final class Transport {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard let self = self else { return }
+            NetworkGuard.invalidateSSIDCache()   // a new network may have a new name
             let key = "\(path.status)|"
                 + path.availableInterfaces.map(\.name).sorted().joined(separator: ",")
             guard key != self.lastPathKey else { return }
@@ -235,7 +250,10 @@ final class Transport {
 
     private func reconcile() {
         expireStalledDials()
-        for (key, endpoint) in visibleEndpoints where !activeOutbound.contains(key) {
+        let trusted = Set(config.trustedDevices.keys)
+        for key in Self.dialPlan(visible: visibleNames, active: activeOutbound, trusted: trusted,
+                                 maxUntrusted: maxUntrustedDials) {
+            guard let endpoint = visibleEndpoints[key] else { continue }
             Log.trace("tls", "reconnect: dialing \(endpoint)")
             dial(key: key, endpoint: endpoint)
         }
@@ -246,13 +264,98 @@ final class Transport {
     /// Bonjour record resolving to an address nobody answers). Its key stays in
     /// `activeOutbound`, so reconcile() skips that peer forever and it can never
     /// come back. Cancelling runs teardown(), which frees the key to be re-dialed.
+    ///
+    /// Inbound connections are held to the same deadline: one that never
+    /// completes TLS and the identity hello (an unpaired LAN host holding a
+    /// socket open) is cancelled instead of occupying a slot forever.
     private func expireStalledDials() {
         let now = Date().timeIntervalSince1970
-        for (id, started) in dialStartedAt where !readyIDs.contains(id) {
-            guard now - started >= dialDeadline else { continue }
-            Log.trace("tls", "dial stalled >\(Int(dialDeadline))s — cancelling to re-resolve")
+        let identified = Set(identity.keys)
+        for id in Self.expiredUnidentified(startedAt: dialStartedAt, identified: identified,
+                                           now: now, deadline: dialDeadline) {
+            Log.trace("tls", "connection not identified within \(Int(dialDeadline))s — cancelling")
             connections[id]?.cancel()   // .cancelled -> teardown() frees the outbound key
         }
+    }
+
+    /// Advertised services to dial now: every one named after a trusted device,
+    /// plus others (new Macs to pair, or fakes) only while fewer than
+    /// `maxUntrusted` such dials are in flight. Trusted names go first.
+    nonisolated static func dialPlan(visible: [String: String], active: Set<String>,
+                                     trusted: Set<String>, maxUntrusted: Int) -> [String] {
+        var untrustedActive = active.filter { visible[$0].map { !trusted.contains($0) } ?? true }.count
+        var plan: [String] = []
+        for (key, name) in visible.sorted(by: { ($0.value, $0.key) < ($1.value, $1.key) })
+        where !active.contains(key) && trusted.contains(name) { plan.append(key) }
+        // Random order, so a few fakes can't permanently hold the budget ahead
+        // of a new Mac whose name happens to sort after theirs.
+        for (key, name) in visible.shuffled()
+        where !active.contains(key) && !trusted.contains(name) && untrustedActive < maxUntrusted {
+            plan.append(key); untrustedActive += 1
+        }
+        return plan
+    }
+
+    /// Which browse results to keep under the `limit`: trusted device names first.
+    nonisolated static func rankVisible(_ results: [(key: String, name: String)], trusted: Set<String>,
+                                        limit: Int) -> [String] {
+        let ranked = results.filter { trusted.contains($0.name) } + results.filter { !trusted.contains($0.name) }
+        return ranked.prefix(limit).map(\.key)
+    }
+
+    /// Connections started at least `deadline` seconds ago that have not yet
+    /// identified themselves with a signed hello.
+    nonisolated static func expiredUnidentified<K: Hashable>(startedAt: [K: Double], identified: Set<K>,
+                                                         now: Double, deadline: Double) -> [K] {
+        startedAt.compactMap { id, started in
+            !identified.contains(id) && now - started >= deadline ? id : nil
+        }
+    }
+
+    struct PendingInbound<K: Hashable> {
+        let id: K
+        let host: String
+        let started: Double
+        /// Sent a signed hello from a key we haven't approved (a Mac awaiting
+        /// approval). Evicted only after every unidentified connection.
+        var identified = false
+    }
+
+    /// Admission for a new inbound connection from `host`. `pending` lists the
+    /// inbound connections not yet from a trusted Mac. The newcomer is always
+    /// preferred over the oldest pending one (unidentified before identified):
+    /// first within its own address's share, then within the pending pool,
+    /// then (when every slot is taken) over any pending one. Refused only when
+    /// all slots hold trusted peers or our own dials.
+    nonisolated static func inboundAdmission<K: Hashable>(
+        pending: [PendingInbound<K>], host: String, total: Int,
+        maxTotal: Int, maxPending: Int, maxPerHost: Int,
+        now: Double, grace: Double = 3
+    ) -> (admit: Bool, evict: K?) {
+        // Victim order: an unidentified connection past its grace (it had time
+        // to send a hello), then a Mac awaiting approval, then the oldest at
+        // all. The grace keeps a peer that just connected from being evicted
+        // by an attacker's reconnect before its hello arrives.
+        func oldest(_ list: [PendingInbound<K>]) -> K? {
+            func tier(_ p: PendingInbound<K>) -> Int {
+                if !p.identified && now - p.started >= grace { return 0 }
+                return p.identified ? 1 : 2
+            }
+            return list.min { (tier($0), $0.started) < (tier($1), $1.started) }?.id
+        }
+        let sameHost = pending.filter { $0.host == host }
+        if sameHost.count >= maxPerHost { return (true, oldest(sameHost)) }
+        if pending.count >= maxPending || total >= maxTotal {
+            guard let victim = oldest(pending) else { return (false, nil) }
+            return (true, victim)
+        }
+        return (true, nil)
+    }
+
+    /// The remote address of an inbound connection, for the per-host share.
+    nonisolated static func hostKey(_ endpoint: NWEndpoint) -> String {
+        if case let .hostPort(host, _) = endpoint { return "\(host)" }
+        return "\(endpoint)"
     }
 
     // MARK: - TLS
@@ -335,16 +438,23 @@ final class Transport {
         let b = NWBrowser(for: .bonjour(type: config.serviceType, domain: nil), using: params)
         b.browseResultsChangedHandler = { [weak self] results, _ in
             guard let self = self else { return }
-            var visible: [String: NWEndpoint] = [:]
-            for result in results.prefix(self.maxVisibleEndpoints) {
-                // Skip our own advertisement (matched by unique deviceID).
-                if case let .service(name, _, _, _) = result.endpoint,
-                   name == self.config.deviceID {
-                    continue
-                }
-                visible["\(result.endpoint)"] = result.endpoint
+            var all: [String: (endpoint: NWEndpoint, name: String)] = [:]
+            for result in results {
+                // The service name is the advertiser's device ID.
+                let name: String
+                if case let .service(n, _, _, _) = result.endpoint { name = n } else { name = "" }
+                if name == self.config.deviceID { continue }   // our own advertisement
+                all["\(result.endpoint)"] = (result.endpoint, name)
             }
+            // Fake adverts can't push trusted Macs out of the visible set.
+            let kept = Self.rankVisible(all.map { (key: $0.key, name: $0.value.name) },
+                                        trusted: Set(self.config.trustedDevices.keys),
+                                        limit: self.maxVisibleEndpoints)
+            var visible: [String: NWEndpoint] = [:]
+            var names: [String: String] = [:]
+            for key in kept { if let e = all[key] { visible[key] = e.endpoint; names[key] = e.name } }
             self.visibleEndpoints = visible
+            self.visibleNames = names
             Log.trace("discovery", "peers advertised: \(visible.count)")
             self.reconcile()   // dial anything new immediately; timer handles retries
         }
@@ -377,7 +487,29 @@ final class Transport {
     // MARK: - Connection lifecycle
 
     private func setup(_ conn: NWConnection, outKey: String? = nil) {
-        guard connections.count < maxConnections else {
+        let host = Self.hostKey(conn.endpoint)
+        let admitted: Bool
+        if outKey != nil {
+            admitted = connections.count < maxConnections
+        } else {
+            let pending = connections.keys.compactMap { id -> PendingInbound<ObjectIdentifier>? in
+                guard outboundKey[id] == nil else { return nil }
+                if let peer = identity[id], config.isTrusted(peer.id, publicKey: peer.publicKey) { return nil }
+                return PendingInbound(id: id, host: inboundHost[id] ?? "",
+                                      started: dialStartedAt[id] ?? 0, identified: identity[id] != nil)
+            }
+            let decision = Self.inboundAdmission(pending: pending, host: host,
+                                                 total: connections.count, maxTotal: maxConnections,
+                                                 maxPending: maxPendingInbound, maxPerHost: maxPendingPerHost,
+                                                 now: Date().timeIntervalSince1970)
+            if let victim = decision.evict, let old = connections[victim] {
+                Log.trace("tls", "pending inbound slots full — evicting the oldest (\(old.endpoint))")
+                old.cancel()
+                teardown(victim)
+            }
+            admitted = decision.admit
+        }
+        guard admitted else {
             Log.trace("tls", "connection limit reached; dropping \(conn.endpoint)")
             // Free the reserved outbound key: this early return happens before the
             // stateUpdateHandler is installed, so teardown() never runs and the key
@@ -388,10 +520,8 @@ final class Transport {
             return
         }
         let id = ObjectIdentifier(conn)
-        if let key = outKey {
-            outboundKey[id] = key
-            dialStartedAt[id] = Date().timeIntervalSince1970   // watched by expireStalledDials()
-        }
+        if let key = outKey { outboundKey[id] = key } else { inboundHost[id] = host }
+        dialStartedAt[id] = Date().timeIntervalSince1970   // watched by expireStalledDials()
         conn.stateUpdateHandler = { [weak self] state in
             guard let self = self else { return }
             switch state {
@@ -434,6 +564,7 @@ final class Transport {
         channelBindings[id] = nil
         inboundFrameTimes[id] = nil
         dialStartedAt[id] = nil
+        inboundHost[id] = nil
         if let key = outboundKey[id] {
             activeOutbound.remove(key)
             outboundKey[id] = nil
@@ -477,18 +608,64 @@ final class Transport {
             // Big-endian assembly (avoids unaligned loads).
             let len = lenData.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
             let n = Int(len)
-            // DoS ceiling, scaled to the local maxClipBytes preference so a peer
-            // holding the PSK can't force oversized allocations. The whole frame
-            // is buffered before the per-connection rate check runs, so this cap
-            // (not the rate limit) bounds transient inbound memory: worst case is
-            // maxConnections * maxFrameBytes. Headroom of 2x + base64/JSON overhead
-            // over the local clip cap covers a peer configured for slightly larger
-            // clips; a hard 48 MB ceiling caps it regardless of preference.
-            let maxFrameBytes = min(48_000_000, max(2_000_000, self.config.maxClipBytes * 2))
-            if n <= 0 || n > maxFrameBytes { conn.cancel(); return }
-            self.receiveBody(on: conn, length: n)
+            let id = ObjectIdentifier(conn)
+            let peer = self.identity[id]
+            let trustedPeer = peer.map { self.config.isTrusted($0.id, publicKey: $0.publicKey) } ?? false
+            switch Self.frameAction(length: n, identified: peer != nil, trusted: trustedPeer,
+                                    maxClipBytes: self.config.maxClipBytes) {
+            case .cancel:
+                conn.cancel(); return
+            case .discard:
+                // A Mac that approved us but we haven't approved yet sends its
+                // clips anyway. Skip them without buffering, keep the link.
+                guard self.allowInboundFrame(id) else { conn.cancel(); return }
+                self.discardBody(on: conn, remaining: n)
+            case .read:
+                self.receiveBody(on: conn, length: n)
+            }
             if done { conn.cancel() }
         }
+    }
+
+    enum FrameAction: Equatable { case read, discard, cancel }
+
+    /// What to do with an inbound frame of `length` bytes. Frames over the
+    /// small pre-trust cap from an identified but untrusted Mac (one-way trust
+    /// while pairing) are skipped unread, up to the trusted cap; from an
+    /// unidentified connection, or past the trusted cap, the connection ends.
+    nonisolated static func frameAction(length: Int, identified: Bool, trusted: Bool,
+                                        maxClipBytes: Int) -> FrameAction {
+        guard length > 0 else { return .cancel }
+        if length <= maxFrameBytes(trustedPeer: trusted, maxClipBytes: maxClipBytes) { return .read }
+        if identified && !trusted
+            && length <= maxFrameBytes(trustedPeer: true, maxClipBytes: maxClipBytes) { return .discard }
+        return .cancel
+    }
+
+    /// Read and drop `remaining` bytes in small pieces, then resume framing.
+    private func discardBody(on conn: NWConnection, remaining: Int) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: min(remaining, 65_536)) { [weak self] data, _, done, err in
+            guard let self else { return }
+            guard let data, !data.isEmpty, err == nil else { conn.cancel(); return }
+            let left = remaining - data.count
+            if left > 0 { self.discardBody(on: conn, remaining: left) } else { self.receiveHeader(on: conn) }
+            if done { conn.cancel() }
+        }
+    }
+
+    /// DoS ceiling for one inbound frame. The whole frame is buffered before
+    /// the per-connection rate check runs, so this cap (not the rate limit)
+    /// bounds transient inbound memory.
+    ///  - Before the connection has identified as a trusted Mac (the hello, or a
+    ///    revoked Mac that still knows the pairing code) only small frames are
+    ///    accepted: a signed hello is well under 64 KB.
+    ///  - From a trusted peer: scaled to the local clip cap with 2x headroom,
+    ///    never below what a sender transmits unchunked (pins and relays go as
+    ///    one frame up to SyncEngine.legacyFrameLimit; plus slack, so Macs with
+    ///    different size settings still interoperate), and never above 48 MB.
+    nonisolated static func maxFrameBytes(trustedPeer: Bool, maxClipBytes: Int) -> Int {
+        guard trustedPeer else { return 64_000 }
+        return min(48_000_000, max(SyncEngine.legacyFrameLimit + 2_000_000, maxClipBytes * 2))
     }
 
     private func receiveBody(on conn: NWConnection, length: Int) {
@@ -607,7 +784,12 @@ final class Transport {
     }
 
     /// Send to every ready connection.
+    /// Test seam: sees every outgoing broadcast (deviceID nil) and addressed
+    /// send, whether or not any peer is connected.
+    var sendObserver: ((Message, String?) -> Void)?
+
     func broadcast(_ msg: Message) {
+        sendObserver?(msg, nil)
         guard let frame = encode(msg) else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
@@ -630,6 +812,7 @@ final class Transport {
 
     /// Send to the connection(s) identified as a specific device.
     func send(_ msg: Message, to deviceID: String) {
+        sendObserver?(msg, deviceID)
         guard let frame = encode(msg) else { return }
         queue.async { [weak self] in
             guard let self = self else { return }

@@ -1,6 +1,7 @@
 import AppKit
 
 /// Owns the app's long-lived objects and wires the status UI to the engine.
+@MainActor
 final class AppController: NSObject, NSApplicationDelegate {
     private let config = Config()
     private lazy var engine = SyncEngine(config: config)
@@ -40,7 +41,9 @@ final class AppController: NSObject, NSApplicationDelegate {
 
         // Test hook: auto-open the picker after launch (env-gated, inert in prod).
         if ProcessInfo.processInfo.environment["TANDEMCLIP_TEST_PICKER"] != nil {
-            Timer.scheduledTimer(withTimeInterval: 6, repeats: false) { [weak self] _ in self?.picker.show() }
+            Timer.scheduledTimer(withTimeInterval: 6, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.picker.show() }
+            }
         }
 
         let menuBar = MenuBarController(config: config, engine: engine,
@@ -60,19 +63,22 @@ final class AppController: NSObject, NSApplicationDelegate {
 
         // Settings changed from the window → refresh the menu/icon and re-apply
         // the appearance (cheap + idempotent, so any theme edit takes effect).
-        NotificationCenter.default.addObserver(forName: Config.didChange, object: nil, queue: .main) { [weak self, weak menuBar, config] _ in
-            menuBar?.refresh()
-            AppTheme.apply(config.theme)
-            // Privacy hold is settable from the menu bar as well as the
-            // picker's ✋, so the panel re-reads config rather than trusting
-            // the state it was built with.
-            self?.picker.syncPrivacyHold()
+        NotificationCenter.default.addObserver(forName: Config.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.menuBar?.refresh()
+                AppTheme.apply(self.config.theme)
+                // Privacy hold is settable from the menu bar as well as the
+                // picker's ✋, so the panel re-reads config rather than trusting
+                // the state it was built with.
+                self.picker.syncPrivacyHold()
+            }
         }
 
         // A "learn more" link in Settings → open the Help window (it reads the
         // requested topic/anchor from UserDefaults and jumps there itself).
         NotificationCenter.default.addObserver(forName: .tandemOpenHelp, object: nil, queue: .main) { [weak self] _ in
-            self?.infoWindows.showHelp()
+            MainActor.assumeIsolated { self?.infoWindows.showHelp() }
         }
 
         engine.start()

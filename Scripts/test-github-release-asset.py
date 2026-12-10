@@ -25,8 +25,16 @@ NAME = "TandemClip_0.25.6_aarch64.dmg"
 SITE = b"fixture download page"
 
 
+LIVECHECK = """  livecheck do
+    url "https://tandemclip.com/appcast.xml"
+    strategy :sparkle
+  end
+"""
+
+
 def cask(url):
-    return f'cask "tandemclip" do\n  version "{VERSION},{BUILD}"\n  sha256 "{SHA}"\n  url "{url}"\nend\n'
+    return (f'cask "tandemclip" do\n  version "{VERSION},{BUILD}"\n'
+            f'  sha256 "{SHA}"\n  url "{url}"\n\n{LIVECHECK}end\n')
 
 
 def manifest(source, version=VERSION):
@@ -63,6 +71,22 @@ class AssetTests(unittest.TestCase):
         if url in self.annotated:
             return deepcopy(self.annotated[url])
         self.fail(f"unexpected metadata request {url}")
+
+    def test_website_and_github_download_urls_are_distinct_from_sparkle_livecheck(self):
+        for url in (asset.WEBSITE_CASK, asset.GITHUB_CASK):
+            with self.subTest(url=url):
+                self.assertEqual(asset.parse_cask(cask(url)), (f"{VERSION},{BUILD}", SHA, url))
+
+    def test_unexpected_urls_and_duplicate_sparkle_scopes_are_refused(self):
+        good = cask(asset.GITHUB_CASK)
+        for extra in ('  url "https://example.invalid/second"\n',
+                      '    url "https://example.invalid/second"\n'):
+            with self.subTest(extra=extra), self.assertRaisesRegex(asset.Refused, "ambiguous cask url"):
+                asset.parse_cask(good.replace(LIVECHECK, extra + LIVECHECK))
+        with self.assertRaisesRegex(asset.Refused, "ambiguous cask Sparkle livecheck"):
+            asset.parse_cask(good.replace(LIVECHECK, LIVECHECK * 2))
+        with self.assertRaisesRegex(asset.Refused, "ambiguous cask url"):
+            asset.parse_cask(good.replace("tandemclip.com/appcast.xml", "example.invalid/appcast.xml"))
 
     def test_ready_public_asset_passes_and_returns_provenance(self):
         verified = asset.verify(self.expected, self.public, self.metadata, self.download)
