@@ -6,7 +6,7 @@ cask "tandemclip" do
   version "0.25.8,70"
   sha256 "7eb4465c6150e44f234d8c642501d7c082e52d446e0b591970c6976f79a393fb"
 
-  url "https://tandemclip.com/TandemClip_#{version.csv.first}_aarch64.dmg"
+  url "https://github.com/anatoliv/tandemclip/releases/download/v#{version.csv.first}/TandemClip_#{version.csv.first}_aarch64.dmg"
   name "TandemClip"
   desc "LAN-only clipboard sync for Macs"
   homepage "https://tandemclip.com/"
