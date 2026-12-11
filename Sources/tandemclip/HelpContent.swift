@@ -138,7 +138,7 @@ enum HelpCatalog {
         .init(id: "sync-recipes", category: "Settings — Sync", title: "Common setups (recipes)",
               body: "Two desks, one person: Mirror + Send & receive on both. Presentation Mac: Mirror + Receive only on it. Workstation + scratch Mac: Send only on the workstation. Occasional sharing between family Macs: Manual everywhere. Receive-everything-share-nothing: Manual + Apply incoming automatically. Temporarily stop sharing from any setup: the ✋ privacy hold in the picker."),
         .init(id: "sync-max-size", category: "Settings — Sync", title: "Max clipboard size",
-              body: "The biggest clip that will sync (default 5 MB, up to 100 MB; large clips travel in chunks automatically, and all Macs need a recent version past ~25 MB). Anything larger falls back to just its plain text, or is skipped if there's no text. When you copy several files at once, the ones that fit are sent, and the menu says how many were skipped. Raise it if you often copy large images or files between Macs."),
+              body: "The biggest clip that will sync (default 5 MB, up to 100 MB; large clips travel in chunks automatically, and all Macs need a recent version past ~25 MB). Anything larger falls back to just its plain text, or is skipped if there's no text; the menu says when that happens. When you copy several files at once, the ones that fit are sent, and the menu says how many were skipped. Raise it if you often copy large images or files between Macs."),
 
         // MARK: Settings — Content
         .init(id: "content-kinds", category: "Settings — Content", title: "What to sync",
@@ -200,6 +200,13 @@ enum HelpCatalog {
     /// Release history, newest first. Curated from the shipped versions so
     /// each entry tells you what actually changed and when.
     static let releases: [HelpRelease] = [
+        .init(version: "0.25.9", date: "December 11, 2026",
+              highlight: "Screenshots sync between your Macs, and the older encryption is gone.",
+              changes: [
+                .init(.fixed, "Screenshots and other pictures that fit the size limit sync. macOS adds an uncompressed version of every copied picture, and it counted toward the limit, so most screenshots were silently left out."),
+                .init(.improved, "The menu tells you when a copy was too large to sync, or when only its text was kept."),
+                .init(.improved, "The older encryption is no longer accepted, so a Mac on 0.25.7 or earlier can't connect to this one until you update it. If you had approved that Mac, the menu says so. Update all your Macs: one on 0.25.8 still accepts the older encryption."),
+              ]),
         .init(version: "0.25.8", date: "December 10, 2026",
               highlight: "Stronger encryption, and clearer notices when something can't sync.",
               changes: [

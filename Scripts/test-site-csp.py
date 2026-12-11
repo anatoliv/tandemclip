@@ -30,7 +30,12 @@ class SiteCSP(unittest.TestCase):
                 hashes.add("'sha256-" + base64.b64encode(digest).decode() + "'")
             self.assertIsNone(re.search(r"<[^>]+\son[a-z]+=", html), f"{name}: inline handler")
             self.assertNotIn("javascript:", html, name)
-        self.assertEqual(set(policy()["script-src"]), hashes)
+        # 'self' is the proxy's visitor-count script; it is not in these files.
+        self.assertEqual(set(policy()["script-src"]), hashes | {"'self'"})
+
+    def test_the_proxys_visitor_count_can_load_and_report(self):
+        self.assertIn("'self'", policy()["script-src"])
+        self.assertEqual(policy()["connect-src"], ["'self'"])
 
     def test_stylesheets_come_from_allowed_origins(self):
         for name, html in PAGES.items():

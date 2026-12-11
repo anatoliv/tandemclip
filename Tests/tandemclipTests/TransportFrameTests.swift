@@ -192,8 +192,7 @@ final class TransportFrameTests: XCTestCase {
             switch state {
             case .ready:
                 held.version = Transport.negotiatedTLS(on: conn)
-                held.suite = (conn.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata)
-                    .map { sec_protocol_metadata_get_negotiated_tls_ciphersuite($0.securityProtocolMetadata).rawValue }
+                held.suite = Transport.negotiatedSuite(on: conn)
                 finished.fulfill()
             case .failed, .waiting, .cancelled: finished.fulfill()
             default: break
@@ -221,9 +220,88 @@ final class TransportFrameTests: XCTestCase {
         XCTAssertEqual(result.suite, 0xCCAC, "TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256")
     }
 
-    func testMacsOnOlderReleasesStillConnect() {
-        XCTAssertNotNil(connect(listen: parameters(code), dial: oldParameters(code)).version)
-        XCTAssertNotNil(connect(listen: oldParameters(code), dial: parameters(code)).version)
+    /// What became of a connection between `transport` and another Mac.
+    private final class Meeting: @unchecked Sendable {
+        var accepted: NWConnection?
+        var helloSent = false
+        var refused: IncompatiblePeer?
+        var ended = false
+    }
+
+    /// Connect this Mac's transport to a Mac asking for `otherParameters`, which
+    /// sends its hello as every release does. Waits until our side has refused
+    /// it, or has sent a hello of its own.
+    private func meet(_ otherParameters: NWParameters, weDial: Bool, deviceID: String = "d-old") -> Meeting {
+        let transport = Transport(config: .isolated(environment: ["TANDEMCLIP_PAIRING_CODE": code]))
+        let meeting = Meeting()
+        let listening = expectation(description: "listening")
+        let decided = expectation(description: "refused or greeted")
+        decided.assertForOverFulfill = false
+        transport.helloProvider = { _ in
+            meeting.helloSent = true
+            decided.fulfill()
+            return nil
+        }
+        transport.onIncompatiblePeer = { meeting.refused = $0 }
+
+        let queue = DispatchQueue(label: "other Mac")
+        @Sendable func startOther(_ conn: NWConnection) {
+            conn.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    let body = try! JSONEncoder().encode(Message(type: .announce, deviceID: deviceID, deviceName: "Old Mac"))
+                    let length = withUnsafeBytes(of: UInt32(body.count).bigEndian) { Data($0) }
+                    conn.send(content: length + body, completion: .idempotent)
+                    conn.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, done, error in
+                        if done || error != nil { meeting.ended = true; decided.fulfill() }
+                    }
+                case .failed, .cancelled: meeting.ended = true; decided.fulfill()
+                default: break
+                }
+            }
+            conn.start(queue: queue)
+        }
+        let listener = try! NWListener(using: weDial ? otherParameters : transport.tlsParameters(), on: .any)
+        listener.newConnectionHandler = { conn in
+            meeting.accepted = conn
+            if weDial { startOther(conn) } else { transport.setup(conn) }
+        }
+        listener.stateUpdateHandler = { if case .ready = $0 { listening.fulfill() } }
+        listener.start(queue: queue)
+        wait(for: [listening], timeout: 5)
+        let dialed = NWConnection(host: "127.0.0.1", port: listener.port!,
+                                  using: weDial ? transport.tlsParameters() : otherParameters)
+        if weDial { transport.setup(dialed) } else { startOther(dialed) }
+        wait(for: [decided], timeout: 20)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))   // the report arrives on main
+        dialed.cancel(); meeting.accepted?.cancel(); listener.cancel()
+        return meeting
+    }
+
+    /// 0.25.7 and earlier connect without forward secrecy.
+    func testMacsOnOldEncryptionAreRefusedAndNamed() {
+        for weDial in [true, false] {
+            let meeting = meet(oldParameters(code), weDial: weDial)
+            XCTAssertFalse(meeting.helloSent, "nothing may be sent to it (weDial \(weDial))")
+            XCTAssertTrue(meeting.ended, "the connection must end (weDial \(weDial))")
+            XCTAssertEqual(meeting.refused?.id, "d-old")
+            XCTAssertEqual(meeting.refused?.name, "Old Mac")
+            XCTAssertEqual(meeting.refused?.isNewer, false, "the old Mac is the one to update")
+        }
+    }
+
+    func testMacsWithForwardSecrecyAreGreeted() {
+        for weDial in [true, false] {
+            let meeting = meet(parameters(code), weDial: weDial)
+            XCTAssertTrue(meeting.helloSent, "weDial \(weDial)")
+            XCTAssertNil(meeting.refused)
+        }
+    }
+
+    func testOnlyForwardSecrecyIsAccepted() {
+        XCTAssertTrue(Transport.hasForwardSecrecy(0xCCAC))
+        XCTAssertFalse(Transport.hasForwardSecrecy(0x00A8), "what 0.25.7 and earlier negotiate")
+        XCTAssertFalse(Transport.hasForwardSecrecy(nil))
     }
 
     func testDifferentPairingCodesNeverConnect() {

@@ -38,11 +38,14 @@ The design defends against:
 - **Pairing code** is the only shared secret. It is stretched with
   PBKDF2-HMAC-SHA256 at 600,000 iterations and used as a PSK-TLS 1.2 pre-shared
   key. Each connection adds its own ECDHE key exchange, so the code alone cannot
-  decrypt recorded traffic. Releases up to 0.25.7 lack that exchange: someone who
-  knows the code and records the traffic of a Mac still on one of them can read
-  it. Newer releases accept the older encryption so that such Macs keep working,
-  so someone with the code who can alter traffic in transit can still force it.
-  If a Mac you revoked is in the wrong hands, change the pairing code as well. Generated codes carry ~59 bits of entropy; custom codes are checked
+  decrypt recorded traffic, and a connection without that exchange is refused.
+  Releases up to 0.25.7 lack it, so a Mac on one of them can't connect to 0.25.9
+  or later. 0.25.8 has the exchange but doesn't insist on it: two such Macs can be
+  forced to do without, and one also passes your clips on to older Macs, so this
+  protection is complete only once every Mac runs 0.25.9. Someone who knows the
+  code can still read what they recorded before that, and by altering traffic can
+  still block sync, which may make the menu ask you to update a Mac needlessly. If a Mac you revoked is in the wrong hands, change the pairing code as
+  well. Generated codes carry ~59 bits of entropy; custom codes are checked
   against a strength floor.
 - **Signed device identity.** Each install holds a Curve25519 keypair; every
   message is signed over its canonical form. The first message signs an

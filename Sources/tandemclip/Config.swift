@@ -224,7 +224,7 @@ final class Config {
         set { set("role", newValue.rawValue) }
     }
 
-    /// 5 MB default (fits screenshots). Stored value of 0/absent → default.
+    /// 5 MB default (fits screenshots, which travel as PNG). Stored value of 0/absent → default.
     var maxClipBytes: Int {
         get { let v = defaults.integer(forKey: "maxClipBytes"); return v > 0 ? v : 5_000_000 }
         set { set("maxClipBytes", newValue) }
@@ -632,15 +632,21 @@ final class Config {
 
     /// Human-typeable code, e.g. "K7QM-3PXF". Excludes ambiguous chars (0/O, 1/I).
     static func generateCode() -> String {
+        var random = SystemRandomNumberGenerator()
+        return generateCode(using: &random)
+    }
+
+    static func generateCode(using random: inout some RandomNumberGenerator) -> String {
         // 12 symbols from a 31-char alphabet ≈ 59 bits — well beyond offline
         // brute-force of a captured PSK-TLS handshake (the old 8 was ~40 bits).
         let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
         var out = ""
         for i in 0..<12 {
             if i == 4 || i == 8 { out.append("-") }
-            out.append(alphabet.randomElement()!)
+            out.append(alphabet.randomElement(using: &random)!)
         }
-        return out
+        // A rare draw repeats too few symbols to pass our own check.
+        return isAcceptablePairingCode(out) ? out : generateCode(using: &random)
     }
 
     static func normalizedPairingCode(_ code: String) -> String {

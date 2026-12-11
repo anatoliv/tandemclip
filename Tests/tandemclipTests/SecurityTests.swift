@@ -22,6 +22,21 @@ final class SecurityTests: XCTestCase {
         XCTAssertFalse(Config.isAcceptablePairingCode("ABCA-BCAB-CABC"))
     }
 
+    /// About one draw in 30,000 repeats too few symbols for the app's own rule.
+    func testGeneratedCodeSkipsAnUnluckyDraw() {
+        struct Unlucky: RandomNumberGenerator {
+            var draws: UInt64 = 0
+            mutating func next() -> UInt64 {
+                draws += 1
+                return draws <= 12 ? 0 : draws &* 0x9E37_79B9_7F4A_7C15
+            }
+        }
+        var random = Unlucky()
+        let code = Config.generateCode(using: &random)
+        XCTAssertGreaterThan(random.draws, 12)
+        XCTAssertTrue(Config.isAcceptablePairingCode(code), code)
+    }
+
     func testGeneratedCodeIsAlwaysAcceptable() {
         for _ in 0..<200 {
             XCTAssertTrue(Config.isAcceptablePairingCode(Config.generateCode()))

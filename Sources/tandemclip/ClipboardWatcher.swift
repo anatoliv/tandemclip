@@ -36,6 +36,13 @@ final class ClipboardWatcher {
     /// clipboard changes, then with the count after `onLocalCopy`, which still
     /// gets the files that can.
     var onFilesSkipped: ((_ count: Int) -> Void)?
+    /// The copy now on the clipboard is over the size limit, so only its text
+    /// was captured, or nothing. Cleared by the `onFilesSkipped(0)` every
+    /// change brings.
+    var onCopyTooLarge: ((_ keptText: Bool) -> Void)?
+    /// Largest TIFF worth turning into a PNG: a 6K screen is 81 MB, and the
+    /// work blocks the app.
+    private let maxConvertibleTIFF = 100_000_000
     var maxBytes: Int = 5_000_000
     var isPaused: () -> Bool = { false }
     /// Which representations to capture (text is always included).
@@ -78,7 +85,12 @@ final class ClipboardWatcher {
         let kinds = enabledKinds().union([.text])   // text always considered
         var parts: [ClipKind: Data] = [:]
         if !isFileCopy {
-            for kind in kinds {
+            for kind in ClipKind.allCases where kinds.contains(kind) {
+                // macOS offers an uncompressed TIFF of any PNG on the clipboard
+                // (24 MB for a full-screen screenshot). The receiving Mac makes
+                // its own, so a PNG travels without a TIFF, even one the app
+                // supplied. (`allCases` lists PNG first.)
+                if kind == .tiff, parts[.png] != nil { continue }
                 if kind == .text {
                     if let s = pasteboard.string(forType: .string), !s.isEmpty {
                         parts[.text] = Data(s.utf8)
@@ -86,6 +98,13 @@ final class ClipboardWatcher {
                 } else if let d = pasteboard.data(forType: kind.pasteboardType), !d.isEmpty {
                     parts[kind] = d
                 }
+            }
+            // A picture copied only as TIFF (macOS makes one of a JPEG too) that
+            // doesn't fit may fit as PNG.
+            if parts.values.reduce(0, { $0 + $1.count }) > maxBytes, kinds.contains(.png),
+               let tiff = parts[.tiff], tiff.count <= maxConvertibleTIFF, let png = Self.png(fromTIFF: tiff) {
+                parts[.tiff] = nil
+                parts[.png] = png
             }
         }
         // Copied files — always captured (skip folders; needs zipping), so the
@@ -106,11 +125,13 @@ final class ClipboardWatcher {
 
         // Size policy: if over the cap, fall back to text-only; else skip.
         var snapshot = ClipSnapshot(parts: parts, files: files)
-        if snapshot.totalBytes > maxBytes {
+        let tooLarge = snapshot.totalBytes > maxBytes
+        if tooLarge {
             if let t = parts[.text], t.count <= maxBytes {
                 snapshot = ClipSnapshot(parts: [.text: t])
             } else {
                 Log.trace("clip", "copy over cap (\(snapshot.totalBytes)B) — skipped")
+                if pasteboard.changeCount == observedChange { onCopyTooLarge?(false) }
                 return
             }
         }
@@ -120,6 +141,11 @@ final class ClipboardWatcher {
         guard pasteboard.changeCount == observedChange else { return }
         onLocalCopy?(snapshot, snapshot.hash)
         if skipped > 0 { onFilesSkipped?(skipped) }
+        if tooLarge { onCopyTooLarge?(true) }
+    }
+
+    private static func png(fromTIFF data: Data) -> Data? {
+        NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
     }
 
     /// Apply remote content locally (all representations), suppressing the echo

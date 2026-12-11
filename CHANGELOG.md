@@ -6,6 +6,20 @@ All notable changes to TandemClip are documented here. The format is based on
 
 ## Unreleased
 
+## [0.25.9] · 2026-12-11
+- Screenshots and other pictures that fit the size limit sync. macOS adds an
+  uncompressed version of every copied picture, which counted toward the limit,
+  so most screenshots were silently left out.
+- The menu says when a copy was too large to sync, or only its text was kept.
+- Security: the older encryption between Macs, which lets anyone who knows the
+  pairing code decrypt recorded traffic, is refused. A Mac on 0.25.7 or earlier
+  can't connect to this version until you update it; if you had approved it, the
+  menu says so. Update every Mac: one on 0.25.8 still accepts that encryption.
+- A generated pairing code is always one the app accepts. About one in 30,000
+  repeated too few characters and was rejected.
+- Security: after you change the pairing code, software that connected with the
+  old one can't resume that session to connect again.
+
 ## [0.25.8] · 2026-12-10
 - A Mac set up from another one with Migration Assistant gets its own TandemClip
   identity instead of sharing the old Mac's, which stopped the two from ever

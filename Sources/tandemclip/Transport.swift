@@ -8,8 +8,9 @@ struct PeerConnectionInfo {
     let publicKey: String?
 }
 
-/// A Mac that knows the pairing code but speaks another protocol version. It
-/// got no further than that, so its ID and name are only what it claims.
+/// A Mac that knows the pairing code but speaks another protocol version, or
+/// only the old encryption. It got no further than that, so its ID and name are
+/// only what it claims.
 struct IncompatiblePeer: Equatable {
     let id: String
     let name: String
@@ -413,11 +414,19 @@ final class Transport: @unchecked Sendable {
         // TLS_PSK_WITH_AES_128_GCM_SHA256, whose keys follow from the pairing
         // code and the handshake alone, so anyone who knows the code (a Mac we
         // revoked, say) could decrypt a recording of two others' traffic.
-        // Releases up to 0.25.7 only offer the plain suite and still connect.
+        // This only asks: the platform still offers the plain suite, all that
+        // releases up to 0.25.7 have, so `setup` refuses a connection on it.
         sec_protocol_options_append_tls_ciphersuite(
             tls.securityProtocolOptions,
             tls_ciphersuite_t(rawValue: 0xCCAC)!
         )
+
+        // Both are on by default. Renegotiating could move a connection to the
+        // plain suite after `setup` checked it. Resuming an earlier session skips
+        // the key exchange, and works even after the pairing code changed. Macs
+        // never do either unprompted, so no test here would notice these going.
+        sec_protocol_options_set_tls_renegotiation_enabled(tls.securityProtocolOptions, false)
+        sec_protocol_options_set_tls_resumption_enabled(tls.securityProtocolOptions, false)
 
         // Never below TLS 1.2. Not 1.3: Network.framework can't do a pre-shared
         // key there, and no connection would succeed.
@@ -532,7 +541,7 @@ final class Transport: @unchecked Sendable {
 
     // MARK: - Connection lifecycle
 
-    private func setup(_ conn: NWConnection, outKey: String? = nil) {
+    func setup(_ conn: NWConnection, outKey: String? = nil) {
         let host = Self.hostKey(conn.endpoint)
         let admitted: Bool
         if outKey != nil {
@@ -577,10 +586,10 @@ final class Transport: @unchecked Sendable {
                     Log.error("peer connection is below TLS 1.2 — refusing it")
                     conn.cancel(); return
                 }
-                // 0xccac has forward secrecy; 0xa8 is a Mac on 0.25.7 or earlier.
-                if let tls = conn.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata {
-                    let suite = sec_protocol_metadata_get_negotiated_tls_ciphersuite(tls.securityProtocolMetadata)
-                    Log.trace("tls", "cipher suite 0x\(String(suite.rawValue, radix: 16)) with \(conn.endpoint)")
+                let suite = Self.negotiatedSuite(on: conn)
+                Log.trace("tls", "cipher suite 0x\(String(suite ?? 0, radix: 16)) with \(conn.endpoint)")
+                guard Self.hasForwardSecrecy(suite) else {
+                    self.refuseOldEncryption(conn); return
                 }
                 guard let binding = Self.channelBinding(on: conn) else {
                     Log.error("TLS exporter unavailable — refusing peer connection")
@@ -609,6 +618,28 @@ final class Transport: @unchecked Sendable {
         }
         connections[id] = conn
         conn.start(queue: queue)
+    }
+
+    /// End a connection without forward secrecy: a Mac on 0.25.7 or earlier, or
+    /// someone in between forcing the old suite. We send nothing on it, and read
+    /// only who the other Mac says it is, so the menu can name the one to update.
+    private func refuseOldEncryption(_ conn: NWConnection) {
+        conn.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] data, _, _, _ in
+            let length = (data ?? Data()).reduce(0) { $0 << 8 | Int($1) }
+            guard let self, data?.count == 4,
+                  length > 0, length <= Self.maxFrameBytes(trustedPeer: false, maxClipBytes: 0) else {
+                conn.cancel(); return
+            }
+            conn.receive(minimumIncompleteLength: length, maximumLength: length) { body, _, _, _ in
+                if let body, let header = try? JSONDecoder().decode(FrameHeader.self, from: body),
+                   header.deviceID != self.config.deviceID {
+                    let peer = IncompatiblePeer(header)
+                    Log.trace("tls", "\(peer.name) uses encryption without forward secrecy — cancelling")
+                    DispatchQueue.main.async { self.onIncompatiblePeer?(peer) }
+                }
+                conn.cancel()
+            }
+        }
     }
 
     /// Drop a connection and free its outbound key so reconcile() can re-dial.
@@ -850,6 +881,15 @@ final class Transport: @unchecked Sendable {
     nonisolated static func isAcceptableTLS(_ version: tls_protocol_version_t?) -> Bool {
         version == .TLSv12 || version == .TLSv13
     }
+
+    static func negotiatedSuite(on conn: NWConnection) -> UInt16? {
+        (conn.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata).map {
+            sec_protocol_metadata_get_negotiated_tls_ciphersuite($0.securityProtocolMetadata).rawValue
+        }
+    }
+
+    /// The one suite `tlsParameters()` asks for, with a fresh key per connection.
+    nonisolated static func hasForwardSecrecy(_ suite: UInt16?) -> Bool { suite == 0xCCAC }
 
     /// Both sides of one TLS connection derive the same exporter. A captured
     /// hello cannot verify on another connection, even with the shared PSK.

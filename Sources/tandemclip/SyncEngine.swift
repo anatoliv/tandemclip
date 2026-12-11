@@ -136,9 +136,16 @@ final class SyncEngine {
 
         self.watcher.onFilesSkipped = { [weak self] count in
             MainActor.assumeIsolated {
-                guard let self, self.skippedFiles != count else { return }
+                guard let self, self.skippedFiles != count || self.copyTooLarge != nil else { return }
                 self.skippedFiles = count
+                self.copyTooLarge = nil
                 self.onStatusChange?()
+            }
+        }
+        self.watcher.onCopyTooLarge = { [weak self] keptText in
+            MainActor.assumeIsolated {
+                self?.copyTooLarge = keptText ? .textOnly : .nothing
+                self?.onStatusChange?()
             }
         }
 
@@ -435,6 +442,11 @@ final class SyncEngine {
     /// (too large, or unreadable). 0 once the clipboard moves on.
     private(set) var skippedFiles = 0
 
+    /// Set when the last local copy was over the size limit, until the
+    /// clipboard moves on: what was captured of it.
+    enum TooLargeCopy { case nothing, textOnly }
+    private(set) var copyTooLarge: TooLargeCopy?
+
     /// "Send anyway": lift the hold and, in Mirror mode, broadcast the clip
     /// that was held (Manual peers can now pull it).
     func releaseHeldSecret() {
@@ -697,6 +709,7 @@ final class SyncEngine {
         // untouched: it still holds the user's own content, not this clip.
         if snap.files.isEmpty || !urls.isEmpty {
             skippedFiles = 0            // that copy is no longer on the clipboard
+            copyTooLarge = nil
             localHash = hash            // our clipboard now equals this; don't re-announce it
             localSnapshot = snap
             localTimestamp = now()

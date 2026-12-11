@@ -89,6 +89,9 @@ final class MenuBarController: NSObject {
         if engine.skippedFiles > 0 {
             menu.addItem(disabled: Self.skippedFilesTitle(engine.skippedFiles))
         }
+        if let kept = engine.copyTooLarge {
+            menu.addItem(disabled: Self.copyTooLargeTitle(kept, limit: config.maxClipBytes))
+        }
         for peer in engine.incompatiblePeers.values.sorted(by: { $0.name < $1.name }) {
             menu.addItem(disabled: Self.incompatibleTitle(peer))
         }
@@ -172,6 +175,10 @@ final class MenuBarController: NSObject {
 
     static func skippedFilesTitle(_ count: Int) -> String {
         "⚠︎ \(count) copied file\(count == 1 ? "" : "s") skipped: too large or unreadable"
+    }
+
+    static func copyTooLargeTitle(_ kept: SyncEngine.TooLargeCopy, limit: Int) -> String {
+        "⚠︎ Last copy \(kept == .textOnly ? "kept as text only" : "skipped"): over the \(sizeString(limit)) limit"
     }
 
     static func incompatibleTitle(_ peer: IncompatiblePeer) -> String {
