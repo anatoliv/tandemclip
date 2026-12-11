@@ -49,6 +49,7 @@ mkdir -p "$WORK/rel/Packaging"
 cp -R "$ROOT/Scripts" "$WORK/rel/Scripts"
 cp -R "$ROOT/.githooks" "$WORK/rel/.githooks"
 cp "$ROOT/Packaging/Info.plist" "$WORK/rel/Packaging/Info.plist"
+cp -R "$ROOT/Casks" "$WORK/rel/Casks"   # the prepare refuses without its cask
 git -C "$WORK/rel" add -A
 git -C "$WORK/rel" commit -qm "fixture on main"
 git -C "$WORK/rel" push -q origin HEAD:main

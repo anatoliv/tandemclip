@@ -223,6 +223,41 @@ class AssetTests(unittest.TestCase):
             with self.assertRaises(asset.Refused):
                 asset.check_cask(self.expected, wrong, asset.GITHUB_CASK)
 
+    def test_release_prep_restores_only_the_github_template_to_the_website_url(self):
+        website_url = "https://tandemclip.com/TandemClip_#{version.csv.first}_aarch64.dmg"
+        self.assertEqual(asset.website_cask(cask(asset.GITHUB_CASK)), cask(website_url))
+        self.assertEqual(asset.website_cask(cask(website_url)), cask(website_url))
+        # The cutover in main() is the exact inverse, so the round trip is byte-exact.
+        restored = asset.website_cask(cask(asset.GITHUB_CASK))
+        self.assertEqual(restored.replace(f'url "{asset.WEBSITE_CASK}"', f'url "{asset.GITHUB_CASK}"', 1),
+                         cask(asset.GITHUB_CASK))
+        for wrong in (cask("https://example.invalid/TandemClip.dmg"),
+                      cask(asset.GITHUB_CASK.replace("anatoliv/", "someone/")),
+                      cask(asset.GITHUB_CASK).replace(LIVECHECK, '  url "https://example.invalid/x"\n' + LIVECHECK),
+                      cask(asset.GITHUB_CASK).replace("strategy :sparkle", "regex(/x/)\n    strategy :sparkle"),
+                      f'# url "{asset.GITHUB_CASK}"\n' + cask("https://example.invalid/TandemClip.dmg")):
+            with self.subTest(wrong=wrong), self.assertRaises(asset.Refused):
+                asset.website_cask(wrong)
+
+    def test_prepare_cask_cli_checks_read_only_and_writes_only_when_asked(self):
+        path = self.root / "tandemclip.rb"
+        def run(*extra):
+            return subprocess.run([sys.executable, str(SCRIPT), "prepare-cask", "--cask", str(path), *extra],
+                                  capture_output=True, text=True, timeout=30)
+        path.write_text(cask(asset.GITHUB_CASK))
+        self.assertEqual(run().returncode, 0)
+        self.assertEqual(path.read_text(), cask(asset.GITHUB_CASK))
+        self.assertEqual(run("--write").returncode, 0)
+        self.assertEqual(path.read_text(), cask(asset.WEBSITE_CASK))
+        path.write_text(cask("https://example.invalid/TandemClip.dmg"))
+        for extra in ((), ("--write",)):
+            result = run(*extra)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("neither the website nor the GitHub release form", result.stderr)
+            self.assertEqual(path.read_text(), cask("https://example.invalid/TandemClip.dmg"))
+        path.unlink()
+        self.assertEqual(run().returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

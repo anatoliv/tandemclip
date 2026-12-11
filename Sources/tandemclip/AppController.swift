@@ -39,12 +39,14 @@ final class AppController: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = servicesProvider
         NSUpdateDynamicServices()
 
-        // Test hook: auto-open the picker after launch (env-gated, inert in prod).
+#if DEBUG
+        // Test hook: auto-open the picker after launch.
         if ProcessInfo.processInfo.environment["TANDEMCLIP_TEST_PICKER"] != nil {
             Timer.scheduledTimer(withTimeInterval: 6, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.picker.show() }
             }
         }
+#endif
 
         let menuBar = MenuBarController(config: config, engine: engine,
             onOpenSettings: { [weak self] in self?.settingsWindow.show() },
@@ -86,7 +88,12 @@ final class AppController: NSObject, NSApplicationDelegate {
         // First launch: show the Welcome window once (flag flips so it won't
         // reappear; still reopenable from the menu ▸ Getting Started). Skipped
         // under the picker test hook so automated launches stay clean.
-        if !config.hasSeenWelcome, ProcessInfo.processInfo.environment["TANDEMCLIP_TEST_PICKER"] == nil {
+#if DEBUG
+        let automated = ProcessInfo.processInfo.environment["TANDEMCLIP_TEST_PICKER"] != nil
+#else
+        let automated = false
+#endif
+        if !config.hasSeenWelcome, !automated {
             config.hasSeenWelcome = true
             showWelcome()
         }

@@ -95,13 +95,19 @@ final class TandemSupportersStore: ObservableObject {
     private let remoteURL: URL
     private let cacheURL: URL
 
-    init(remoteURL: URL = URL(string: "https://tandemclip.com/supporters.json")!) {
+    /// `fetch` and `cacheURL` are injectable for tests.
+    private let fetch: (URLRequest) async throws -> (Data, URLResponse)
+
+    init(remoteURL: URL = URL(string: "https://tandemclip.com/supporters.json")!, cacheURL: URL? = nil,
+         fetch: @escaping (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }) {
         self.remoteURL = remoteURL
+        self.fetch = fetch
+        if let cacheURL { self.cacheURL = cacheURL; return }
         let base = (try? FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
         )) ?? FileManager.default.temporaryDirectory
         let dir = base.appendingPathComponent("TandemClip", isDirectory: true)
-        cacheURL = dir.appendingPathComponent("supporters.json")
+        self.cacheURL = dir.appendingPathComponent("supporters.json")
     }
 
     /// Paints the cached list, then refreshes from the site. Safe to call from `.task` on every
@@ -123,7 +129,7 @@ final class TandemSupportersStore: ObservableObject {
         do {
             var request = URLRequest(url: remoteURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
             request.setValue("TandemClip (macOS; Support)", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await fetch(request)
             if let http = response as? HTTPURLResponse, !(200 ... 299).contains(http.statusCode) { return }
             let list = try JSONDecoder().decode(TandemSupporterList.self, from: data)
             supporters = list.supporters

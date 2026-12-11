@@ -6,28 +6,12 @@ import XCTest
 /// whether for a smart title or as Ask context.
 @MainActor
 final class SecretGuardAITests: XCTestCase {
-    private let keys = ["aiEnabled", "aiEndpoint", "aiModel", "aiAuthMode", "aiSmartLabels",
-                        "secretGuardEnabled", "privacyHold", "historyEnabled"]
-    private var saved: [String: Any] = [:]
-
-    override func setUp() async throws {
-        try await super.setUp()
-        for k in keys { if let v = UserDefaults.standard.object(forKey: k) { saved[k] = v } }
-    }
-
-    override func tearDown() async throws {
-        for k in keys {
-            if let v = saved[k] { UserDefaults.standard.set(v, forKey: k) }
-            else { UserDefaults.standard.removeObject(forKey: k) }
-        }
-        try await super.tearDown()
-    }
 
     /// AI configured against a closed local port: the claim in titleCache is
     /// the observable "a request was started" signal.
     private func makeEngine() -> SyncEngine {
-        let engine = SyncEngine(config: Config())
-        let d = UserDefaults.standard
+        let engine = SyncEngine.isolated()
+        let d = engine.config.defaults
         d.set(true, forKey: "aiEnabled")
         d.set("http://127.0.0.1:9/v1/chat/completions", forKey: "aiEndpoint")
         d.set("test-model", forKey: "aiModel")

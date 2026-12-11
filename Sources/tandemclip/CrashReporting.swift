@@ -275,6 +275,8 @@ enum CrashReporting {
             if let formatted = event.message?.formatted {
                 event.message = SentryMessage(formatted: redactHome(formatted))
             }
+            // An exception's text can carry a path too (a failed file read).
+            event.exceptions?.forEach { $0.value = redactHome($0.value) }
             event.breadcrumbs = event.breadcrumbs?.map { crumb in
                 if let m = crumb.message { crumb.message = redactHome(m) }
                 return crumb

@@ -37,7 +37,7 @@ final class SecretGuardTests: XCTestCase {
     }
 
     func testEngineHoldsAndReleases() {
-        let engine = SyncEngine(config: Config())
+        let engine = SyncEngine.isolated()
         engine.config.historyEnabled = true
         engine.config.mode = .mirror
         engine.config.secretGuardEnabled = true

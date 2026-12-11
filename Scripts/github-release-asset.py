@@ -64,6 +64,18 @@ def parse_cask(text):
     return tuple(one_field(text, k) for k in ("version", "sha256", "url"))
 
 
+def website_cask(text):
+    # A release is prepared with the cask on the website URL: check_pins accepts only
+    # that form, and the GitHub URL is a cutover made after publication. Restore
+    # exactly the template the cutover writes (the inverse of its replace in main)
+    # and refuse any other download URL.
+    if parse_cask(text)[2] == GITHUB_CASK:
+        text = text.replace(f'url "{GITHUB_CASK}"', f'url "{WEBSITE_CASK}"', 1)
+    require(parse_cask(text)[2] == WEBSITE_CASK,
+            "cask download URL is neither the website nor the GitHub release form")
+    return text
+
+
 def manifest_identity(path):
     with path.open("rb") as f:
         raw = f.read(16_385)
@@ -259,8 +271,19 @@ def main():
                        help="require the private release record to differ by the cask alone")
     for sub in (plan, check):
         sub.add_argument("--prepared-manifest", type=Path, required=True)
+    prep = modes.add_parser("prepare-cask", help="release prep: require the website cask URL")
+    prep.add_argument("--cask", type=Path, required=True)
+    prep.add_argument("--write", action="store_true",
+                      help="restore a GitHub-form URL to the website form in place")
     args = parser.parse_args()
     try:
+        if args.mode == "prepare-cask":
+            text = args.cask.read_bytes().decode()
+            prepared = website_cask(text)
+            if args.write and prepared != text:
+                args.cask.write_bytes(prepared.encode())
+                print("cask download URL restored to the website form")
+            return 0
         identity = manifest_identity(args.prepared_manifest)
         if args.mode == "plan":
             require(args.dmg.name == identity["name"] and args.dmg.is_file(),

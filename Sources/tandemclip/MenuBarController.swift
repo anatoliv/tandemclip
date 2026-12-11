@@ -86,6 +86,16 @@ final class MenuBarController: NSObject {
         if config.networkAllowlistEnabled, !NetworkGuard.syncAllowed(config) {
             menu.addItem(disabled: "⚠︎ Paused: Wi-Fi not allowed/verified")
         }
+        if engine.skippedFiles > 0 {
+            menu.addItem(disabled: Self.skippedFilesTitle(engine.skippedFiles))
+        }
+        for peer in engine.incompatiblePeers.values.sorted(by: { $0.name < $1.name }) {
+            menu.addItem(disabled: Self.incompatibleTitle(peer))
+        }
+        if config.identityResetNotice {
+            menu.addItem(action: "⚠︎ Approve This Mac on Your Other Macs…",
+                         selector: #selector(explainIdentityReset), target: self)
+        }
         if let held = engine.heldSecret {
             menu.addItem(disabled: "⚠︎ Copy held: looks like a \(held.reason)")
             menu.addItem(action: "Send Held Clip Anyway", selector: #selector(releaseHeldSecret), target: self)
@@ -160,6 +170,15 @@ final class MenuBarController: NSObject {
         return item
     }
 
+    static func skippedFilesTitle(_ count: Int) -> String {
+        "⚠︎ \(count) copied file\(count == 1 ? "" : "s") skipped: too large or unreadable"
+    }
+
+    static func incompatibleTitle(_ peer: IncompatiblePeer) -> String {
+        peer.isNewer ? "⚠︎ Update TandemClip here to sync with \(peer.name)"
+                     : "⚠︎ Update TandemClip on \(peer.name) to sync with it"
+    }
+
     private func peerLabel(_ clip: PeerClip) -> String {
         var parts: [String] = [clip.name]
         if !clip.online { parts.append("(offline)") }
@@ -220,6 +239,20 @@ final class MenuBarController: NSObject {
     @objc private func reconnect() {
         engine.resync()
         refresh()
+    }
+
+    /// This Mac took a new identity because its settings were copied from
+    /// another Mac; say what to do, once.
+    @objc private func explainIdentityReset() {
+        config.identityResetNotice = false
+        refresh()
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Approve this Mac on your other Macs"
+        alert.informativeText = "TandemClip's settings on this Mac were copied from another Mac. Two Macs can't share one identity, so this one now has its own.\n\nOn each of your other Macs, open TandemClip Settings → Security and trust this Mac after comparing its fingerprint. If the old Mac is still in use, trust it here too. If you've given it away, revoke it on all of them."
+        alert.addButton(withTitle: "Open Settings")
+        alert.addButton(withTitle: "OK")
+        if alert.runModal() == .alertFirstButtonReturn { onOpenSettings() }
     }
 
     @objc private func openPicker() { onOpenPicker() }

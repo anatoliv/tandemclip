@@ -50,7 +50,9 @@ struct QuickAction: Identifiable, Equatable {
                     let addr = url.absoluteString.replacingOccurrences(of: "mailto:", with: "")
                     actions.append(QuickAction(kind: .composeEmail(addr),
                                                title: "Email \(addr.prefix(24))", symbol: "envelope"))
-                } else {
+                } else if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    // Web links only: the text may be another Mac's, and any
+                    // other scheme would hand it to whatever app claims it.
                     let host = url.host ?? url.absoluteString
                     actions.append(QuickAction(kind: .openLink(url),
                                                title: "Open \(host.prefix(28))", symbol: "safari"))

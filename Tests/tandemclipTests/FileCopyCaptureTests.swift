@@ -8,25 +8,6 @@ import AppKit
 /// where a Finder file copy produced nothing at all.
 @MainActor
 final class FileCopyCaptureTests: XCTestCase {
-    private var savedItems: [NSPasteboardItem] = []
-
-    override func setUp() async throws {
-        try await super.setUp()
-        // Preserve whatever the user had on the clipboard across the test.
-        savedItems = (NSPasteboard.general.pasteboardItems ?? []).map { item in
-            let copy = NSPasteboardItem()
-            for t in item.types {
-                if let d = item.data(forType: t) { copy.setData(d, forType: t) }
-            }
-            return copy
-        }
-    }
-
-    override func tearDown() async throws {
-        NSPasteboard.general.clearContents()
-        if !savedItems.isEmpty { NSPasteboard.general.writeObjects(savedItems) }
-        try await super.tearDown()
-    }
 
     private func makeTempFile(_ name: String, _ contents: String) -> URL {
         let dir = FileManager.default.temporaryDirectory
@@ -38,8 +19,7 @@ final class FileCopyCaptureTests: XCTestCase {
     }
 
     /// Emulate a Finder file copy: file URL + filename string on the pasteboard.
-    private func finderCopy(_ urls: [URL]) {
-        let pb = NSPasteboard.general
+    private func finderCopy(_ urls: [URL], to pb: NSPasteboard) {
         pb.clearContents()
         pb.writeObjects(urls as [NSURL])
         pb.setString(urls.map { $0.lastPathComponent }.joined(separator: "\n"), forType: .string)
@@ -47,11 +27,11 @@ final class FileCopyCaptureTests: XCTestCase {
 
     func testFileCopyIsAlwaysCaptured() {
         let file = makeTempFile("capture.txt", "captured bytes")
-        let watcher = ClipboardWatcher()
+        let watcher = ClipboardWatcher.isolated()
         var captured: ClipSnapshot?
         watcher.onLocalCopy = { snap, _ in captured = snap }
         watcher.start()
-        finderCopy([file])
+        finderCopy([file], to: watcher.pasteboard)
         RunLoop.main.run(until: Date().addingTimeInterval(1.0))
 
         XCTAssertEqual(captured?.files.count, 1, "file copy was not captured")

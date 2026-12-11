@@ -20,7 +20,7 @@ final class ChunkedTransferTests: XCTestCase {
     }
 
     func testChunkedClipReassemblesThroughEngine() {
-        let engine = SyncEngine(config: Config())
+        let engine = SyncEngine.isolated()
         engine.config.historyEnabled = true
         engine.config.mode = .manual
         engine.config.autoApplyIncoming = true   // apply the inner broadcast
@@ -30,7 +30,7 @@ final class ChunkedTransferTests: XCTestCase {
         }
 
         // Build the inner (signed) clip message from a peer.
-        let identity = DeviceIdentity()
+        let identity = DeviceIdentity.peer()
         let previous = engine.config.trustedDevices
         var trusted = previous
         trusted["d-test-peer"] = identity.publicKeyBase64
@@ -67,10 +67,10 @@ final class ChunkedTransferTests: XCTestCase {
     }
 
     func testTamperedChunkSignatureIsRejected() {
-        let engine = SyncEngine(config: Config())
+        let engine = SyncEngine.isolated()
         engine.config.historyEnabled = true
 
-        let identity = DeviceIdentity()
+        let identity = DeviceIdentity.peer()
         var chunk = Message(type: .chunk, deviceID: "d-test-peer", deviceName: "TestPeer")
         chunk.timestamp = Date().timeIntervalSince1970
         chunk.hash = "transfer"

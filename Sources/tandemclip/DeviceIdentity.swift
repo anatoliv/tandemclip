@@ -13,6 +13,10 @@ struct DeviceIdentity {
         privateKey?.publicKey.rawRepresentation.base64EncodedString() ?? ""
     }
 
+    init(privateKey: Curve25519.Signing.PrivateKey) {
+        self.privateKey = privateKey
+    }
+
     init() {
         let stored = KeychainStore.getDataStatus("identitySigningKey")
         if let data = stored.value {
@@ -25,9 +29,17 @@ struct DeviceIdentity {
             privateKey = nil
             return
         }
-        let key = Curve25519.Signing.PrivateKey()
-        privateKey = KeychainStore.setData("identitySigningKey", key.rawRepresentation) ? key : nil
+        privateKey = Self.storeNewKey()
         if privateKey == nil { Log.error("could not save device signing key — sync disabled") }
+    }
+
+    /// Replace this Mac's signing key with a new one. False (and nothing
+    /// changed) if the Keychain refuses the write.
+    static func rotateKey() -> Bool { storeNewKey() != nil }
+
+    private static func storeNewKey() -> Curve25519.Signing.PrivateKey? {
+        let key = Curve25519.Signing.PrivateKey()
+        return KeychainStore.setData("identitySigningKey", key.rawRepresentation) ? key : nil
     }
 
     func sign(_ message: inout Message) {

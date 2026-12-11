@@ -19,7 +19,9 @@ enum MessageType: String, Codable { case announce, clip, request, delete, pin, u
 /// message carries the sender's identity so peers can be listed, addressed, and
 /// allow-listed. `hash` keys deduplication / echo-loop prevention.
 struct Message: Codable {
-    var version: Int = 3
+    static let protocolVersion = 3
+
+    var version: Int = Message.protocolVersion
     var type: MessageType
 
     // Sender identity (present on every message).

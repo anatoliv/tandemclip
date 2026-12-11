@@ -184,16 +184,20 @@ Create the notary profile once with
 `xcrun notarytool store-credentials "<name>" --apple-id … --team-id …`.
 A successful run ends with `gatekeeper: source=Notarized Developer ID`.
 
-Install and launch at login:
+Install:
 
 ```sh
 cp -R build/TandemClip.app /Applications/
-cp LaunchAgent/com.tandemclip.plist ~/Library/LaunchAgents/
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.tandemclip.plist
 ```
 
-(Alternatively, just add `TandemClip.app` to **System Settings → General →
-Login Items**.)
+To start it at login, turn on **Launch at login** in Settings → General. If you
+installed the LaunchAgent an older version of this README described, remove it,
+or two copies will start:
+
+```sh
+launchctl bootout gui/$(id -u)/com.tandemclip
+rm ~/Library/LaunchAgents/com.tandemclip.plist
+```
 
 Logs go to the unified logging system (not world-readable files). Enable
 **verbose** in Settings, then read them with Console.app or:
@@ -216,7 +220,7 @@ sudo cp .build/release/tandemclip /usr/local/bin/tandemclip
 
 If these are MDM-managed machines, before relying on this:
 
-1. Confirm you can run an unmanaged LaunchAgent (some profiles block it).
+1. Confirm you can add a login item (some profiles block it).
 2. Confirm inbound LAN connections between the Macs are allowed by the host
    firewall / EDR (`nc -l` on one, `nc` from another on the same port).
 3. For launch-at-login to survive Gatekeeper, sign with a Developer ID cert and
@@ -409,7 +413,7 @@ tracked file. `make-app.sh` injects it at package time.
 ## Security
 
 See [SECURITY.md](SECURITY.md) for the threat model and how to report a
-vulnerability. In short: LAN-only, PSK-TLS 1.3, signed device identity, no
+vulnerability. In short: LAN-only, PSK-TLS, signed device identity, no
 cloud or relay.
 
 ## Support

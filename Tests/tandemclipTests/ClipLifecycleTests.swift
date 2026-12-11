@@ -6,49 +6,25 @@ import AppKit
 /// to a peer long after the original copy.
 @MainActor
 final class ClipLifecycleTests: XCTestCase {
-    private var savedItems: [NSPasteboardItem] = []
     private var root: URL!
     private var t: Double = Date().timeIntervalSince1970
-    private let peer = DeviceIdentity()
-    private let keys = ["secretGuardEnabled", "mode", "privacyHold", "paused", "startPaused",
-                        "role", "networkAllowlistEnabled"]
-    private var saved: [String: Any] = [:]
+    private let peer = DeviceIdentity.peer()
 
     override func setUp() async throws {
         try await super.setUp()
-        for k in keys { if let v = UserDefaults.standard.object(forKey: k) { saved[k] = v } }
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("tandemclip-lifecycle-\(UUID().uuidString)", isDirectory: true)
-        savedItems = (NSPasteboard.general.pasteboardItems ?? []).map { item in
-            let copy = NSPasteboardItem()
-            for t in item.types {
-                if let d = item.data(forType: t) { copy.setData(d, forType: t) }
-            }
-            return copy
-        }
     }
 
     override func tearDown() async throws {
-        for k in keys {
-            if let v = saved[k] { UserDefaults.standard.set(v, forKey: k) }
-            else { UserDefaults.standard.removeObject(forKey: k) }
-        }
         try? FileManager.default.removeItem(at: root)
-        NSPasteboard.general.clearContents()
-        if !savedItems.isEmpty { NSPasteboard.general.writeObjects(savedItems) }
         try await super.tearDown()
     }
 
     private func makeEngine(mode: SyncMode = .mirror) -> SyncEngine {
-        // Pin the settings that gate sending and receiving, so a paused or
-        // send-only test Mac can't make a drop assertion pass vacuously.
-        let d = UserDefaults.standard
-        d.set(false, forKey: "paused"); d.set(false, forKey: "startPaused")
-        d.set(Role.sendReceive.rawValue, forKey: "role"); d.set(false, forKey: "networkAllowlistEnabled")
-        let engine = SyncEngine(config: Config())
+        let engine = SyncEngine.isolated()
         engine.config.historyEnabled = true
         engine.config.mode = mode
-        UserDefaults.standard.set(false, forKey: "privacyHold")
         engine.watcher.receivedRoot = root
         let savedTrusted = engine.config.trustedDevices
         var trusted = savedTrusted
@@ -74,23 +50,23 @@ final class ClipLifecycleTests: XCTestCase {
         engine.watcher.onLocalCopy?(snap, snap.hash)
 
         // A newer copy the watcher never reported to the engine.
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("newer secret copy", forType: .string)
+        engine.pasteboard.clearContents()
+        engine.pasteboard.setString("newer secret copy", forType: .string)
 
         engine.deleteHistory(hash: snap.hash)
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "newer secret copy")
+        XCTAssertEqual(engine.pasteboard.string(forType: .string), "newer secret copy")
     }
 
     /// Positive twin: deleting the clip the pasteboard still holds clears it.
     func testDeleteClearsPasteboardWhenItStillHoldsTheClip() {
         let engine = makeEngine()
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("still here", forType: .string)
+        engine.pasteboard.clearContents()
+        engine.pasteboard.setString("still here", forType: .string)
         let snap = ClipSnapshot(parts: [.text: Data("still here".utf8)])
         engine.watcher.onLocalCopy?(snap, snap.hash)
 
         engine.deleteHistory(hash: snap.hash)
-        XCTAssertNil(NSPasteboard.general.string(forType: .string))
+        XCTAssertNil(engine.pasteboard.string(forType: .string))
     }
 
     /// Correctness F4: a pull reply carries the copy time, so a receiver
@@ -115,7 +91,7 @@ final class ClipLifecycleTests: XCTestCase {
 
     func testReleasedSecretHoldIsStampedWithSendTime() throws {
         let engine = makeEngine()
-        UserDefaults.standard.set(true, forKey: "secretGuardEnabled")
+        engine.config.secretGuardEnabled = true
         var sent: [Message] = []
         engine.transport.sendObserver = { msg, _ in sent.append(msg) }
         let secret = "ghp_" + String(repeating: "A1b2C3d4", count: 5)
@@ -142,8 +118,8 @@ final class ClipLifecycleTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: blocker) }
         engine.watcher.receivedRoot = blocker
 
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("my own copy", forType: .string)
+        engine.pasteboard.clearContents()
+        engine.pasteboard.setString("my own copy", forType: .string)
 
         let snap = ClipSnapshot(parts: [:], files: [ClipFile(name: "a.bin", data: Data([1, 2, 3]))])
         var m = Message(type: .clip, deviceID: "d-test-peer", deviceName: "TestPeer")
@@ -151,10 +127,10 @@ final class ClipLifecycleTests: XCTestCase {
         peer.sign(&m)
         deliver(engine, m)
         XCTAssertTrue(engine.history.contains { $0.hash == snap.hash }, "the clip arrived")
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "my own copy")
+        XCTAssertEqual(engine.pasteboard.string(forType: .string), "my own copy")
 
         engine.deleteHistory(hash: snap.hash)
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "my own copy",
+        XCTAssertEqual(engine.pasteboard.string(forType: .string), "my own copy",
                        "deleting the unwritten clip leaves the user's clipboard alone")
     }
 

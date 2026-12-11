@@ -22,7 +22,7 @@ RK_GATE_TOOL_CMD="swift --version | head -1"
 RK_GATE_TOOL_LABEL="Swift"
 RK_GATE_CONFIGS="Packaging/crashbox-dsn.local"
 RK_GATE_RELEASE_CHECKOUTS="mac-release=${TANDEMCLIP_RELEASE_CHECKOUT:-/private/tmp/tandemclip-rel}"
-RK_GATE_COUNT_LABELS="preflight=Preflight"
+RK_GATE_COUNT_LABELS="preflight=Preflight swift=Tests"
 
 # shellcheck source=Scripts/release-kit/lib/gate-receipt.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/release-kit/lib/gate-receipt.sh"

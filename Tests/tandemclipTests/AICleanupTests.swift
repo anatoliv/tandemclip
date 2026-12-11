@@ -65,7 +65,7 @@ final class AICleanupTests: XCTestCase {
     // MARK: Config
 
     func testAIConfigDefaultsAndPresets() {
-        let config = Config()
+        let config = Config.isolated()
         let savedEnabled = config.aiEnabled
         let savedPresets = config.aiPresets
         defer { config.aiEnabled = savedEnabled; config.aiPresets = savedPresets }
@@ -111,7 +111,7 @@ final class AICleanupTests: XCTestCase {
     }
 
     func testCodexDegradedReroutesToFallback() {
-        let config = Config()
+        let config = Config.isolated()
         let saved = (config.aiEnabled, config.aiAuthMode, config.aiModel,
                      config.aiFallbackEndpoint, config.aiFallbackModel)
         defer {

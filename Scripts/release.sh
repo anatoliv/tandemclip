@@ -132,6 +132,26 @@ if [[ "$PUBLISH" == "1" || "$PREPARE_RELEASE" == "1" ]]; then
     Scripts/check-hooks-path.sh . || exit 1
 fi
 
+# 0a1d. A release is prepared with the Homebrew cask on the website download URL.
+#       The GitHub release URL is a post-publication cutover (the "Homebrew release
+#       asset handoff" runbook), and github-release-asset.py check_pins accepts only
+#       the website form in the prepared cask. 0.25.7 was prepared from a GitHub-form
+#       cask: step 4b pinned version and sha256 but kept that URL, so the manifest's
+#       cask could never pass check_pins and the cutover was refused. Check here,
+#       read-only and before anything is built, that the cask is on the website URL
+#       or the exact GitHub template; step 4b restores the latter. Using the
+#       verifier's own cask parser keeps this check and check_pins in agreement. The
+#       write waits for 4b so the tree stays clean for the step 0d gate receipt.
+#       Only the prepare: a resume ships the cask bytes its manifest already fixed,
+#       and a local build prepares nothing.
+if [[ "$PREPARE_RELEASE" == "1" ]]; then
+    if ! python3 Scripts/github-release-asset.py prepare-cask --cask "$CASK"; then
+        echo "error: $CASK must download from the website URL (or the GitHub release" >&2
+        echo "       template, which step 4b restores to it); nothing was built." >&2
+        exit 1
+    fi
+fi
+
 prepared_release() {
     python3 Scripts/prepared-release.py "$1" \
         --manifest "$2" \
@@ -261,10 +281,20 @@ error: ${DMG} already exists — refusing to overwrite it.
   is a new release, bump CFBundleShortVersionString/CFBundleVersion in
   Packaging/Info.plist first.
 
-  To rebuild this exact version on purpose:
+  To rebuild this exact version on purpose, before it is published:
       FORCE_REBUILD=1 Scripts/release.sh ...
 MSG
     exit 1
+fi
+# A published DMG is immutable (docs/web-cache.md): browsers keep it for 30 days, and
+# the cask and appcast pin its bytes. Only a definite 404 counts as unpublished.
+if [[ "${FORCE_REBUILD:-}" == "1" ]]; then
+    PUBLISHED_STATUS="$(curl -sIL --max-time 30 -o /dev/null -w '%{http_code}' "${APPCAST_BASE}/$(basename "$DMG")" || true)"
+    if [[ "$PUBLISHED_STATUS" != "404" ]]; then
+        echo "error: FORCE_REBUILD refused: $(basename "$DMG") is published, or that could not be ruled out" >&2
+        echo "       (${APPCAST_BASE} answered ${PUBLISHED_STATUS:-nothing}). Bump the version instead." >&2
+        exit 1
+    fi
 fi
 
 # 0c. The Sparkle signing key must match the SUPublicEDKey baked into shipped
@@ -474,8 +504,10 @@ if [[ -n "${GA_BIN:-}" && -x "$GA_BIN" ]]; then
     "$GA_BIN" "$DIST" --download-url-prefix "${APPCAST_BASE}/" -o "$DIST/appcast.xml"
     echo "    appcast.xml written"
     APPCAST_BUILD="$(perl -0ne 'if (/<sparkle:version>(\d+)<\/sparkle:version>/) { print $1; exit }' "$DIST/appcast.xml")"
-    if [[ -z "$APPCAST_BUILD" || "$APPCAST_BUILD" -lt "$BUILD_NUM" ]]; then
-        echo "error: appcast latest build (${APPCAST_BUILD:-missing}) is older than bundle build $BUILD_NUM" >&2
+    if [[ "$APPCAST_BUILD" != "$BUILD_NUM" ]]; then
+        # Newer is as wrong as older: a stray higher-numbered DMG in dist/ would be
+        # what every installed copy updates to.
+        echo "error: appcast latest build (${APPCAST_BUILD:-missing}) is not the bundle build $BUILD_NUM" >&2
         exit 1
     fi
 else
@@ -489,8 +521,14 @@ fi
 #     The pinned value is "<short>,<build>" because the appcast carries both and
 #     Homebrew's Sparkle livecheck reports them joined — pinning only the short
 #     version fails `brew audit --online`. The URL uses version.csv.first.
+#     A prepare also restores a GitHub-form download URL to the website form
+#     (checked read-only at step 0a1d), so the manifest records the cask that
+#     github-release-asset.py check_pins accepts.
 CASK="Casks/tandemclip.rb"
 if [[ -f "$CASK" ]]; then
+    if [[ "$PREPARE_RELEASE" == "1" ]]; then
+        python3 Scripts/github-release-asset.py prepare-cask --cask "$CASK" --write
+    fi
     /usr/bin/sed -i '' -E \
         -e "s/^  version \"[0-9.]+(,[0-9]+)?\"/  version \"${VERSION},${BUILD_NUM}\"/" \
         -e "s/^  sha256 \"[0-9a-f]{64}\"/  sha256 \"${SHA}\"/" \

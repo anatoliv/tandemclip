@@ -15,6 +15,7 @@ if CommandLine.arguments.contains("--no-menubar") {
     engine.start()
     Log.trace("app", "running headless as \"\(config.deviceName)\"")
 
+#if DEBUG
     // Test hook: in Manual mode, auto-pull from the first online peer after a
     // delay (lets the Manual pull path be exercised without a GUI menu click).
     if ProcessInfo.processInfo.environment["TANDEMCLIP_TEST_PULL"] != nil {
@@ -48,6 +49,7 @@ if CommandLine.arguments.contains("--no-menubar") {
                 name: NSWorkspace.didWakeNotification, object: nil)
         }
     }
+#endif
 
     RunLoop.main.run()
 } else {

@@ -82,27 +82,30 @@ enum NetworkGuard {
         }
     }
 
+    /// True for the placeholder macOS returns in place of a network's name
+    /// when the app has no Location permission. Every such network looks the
+    /// same, so it identifies none of them.
+    static func isHiddenName(_ ssid: String) -> Bool { ssid == "<redacted>" }
+
     static func syncAllowed(_ config: Config) -> Bool {
         guard config.networkAllowlistEnabled else { return true }
-        // Allowlist on but nothing selected → restricted to an empty set of
-        // networks → never sync (until the user adds one).
-        guard !config.allowedSSIDs.isEmpty else {
-            Log.trace("net", "network allowlist on but empty — pausing")
-            return false
-        }
-        guard let ssid = currentSSID(), !ssid.isEmpty else {
-            // Can't verify the network. Fail CLOSED (pause) so an unverifiable
-            // network isn't silently trusted — unless the user opted to allow.
-            if config.wifiFailOpen {
-                Log.trace("net", "SSID unreadable — allowing (fail-open enabled)")
-                return true
-            }
-            Log.trace("net", "SSID unreadable — pausing (fail-closed)")
-            return false
-        }
-        let ok = config.allowedSSIDs.contains(ssid)
-        if !ok { Log.trace("net", "SSID \(ssid) not in allowlist — sync paused") }
-        return ok
+        let allowed = syncAllowed(ssid: currentSSID(), allowed: config.allowedSSIDs,
+                                  failOpen: config.wifiFailOpen)
+        if !allowed { Log.trace("net", "Wi-Fi not allowed or not verifiable — sync paused") }
+        return allowed
+    }
+
+    /// The allowlist's verdict on a network. An empty list allows nothing. A
+    /// name we can't read (or that macOS hides) is unverifiable, so sync pauses
+    /// unless the user opted to allow that; a readable name must be on the list.
+    ///
+    /// Versions up to 0.25.7 let "Add current network" put the hidden-name
+    /// placeholder itself on the list. Those entries still admit hidden
+    /// networks, as they always have, until the user removes them.
+    static func syncAllowed(ssid: String?, allowed: [String], failOpen: Bool) -> Bool {
+        guard !allowed.isEmpty else { return false }
+        guard let ssid, !ssid.isEmpty else { return failOpen }
+        return allowed.contains(ssid) || (failOpen && isHiddenName(ssid))
     }
 }
 

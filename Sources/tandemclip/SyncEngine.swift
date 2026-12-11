@@ -47,7 +47,7 @@ struct PeerClip {
 @MainActor
 final class SyncEngine {
     let config: Config
-    let watcher = ClipboardWatcher()
+    let watcher: ClipboardWatcher
     let transport: Transport
 
     private var lastHash: String?          // dedup / echo-loop key
@@ -77,6 +77,8 @@ final class SyncEngine {
     private(set) var clipOrigin: String?
 
     private(set) var peers: [String: PeerClip] = [:]   // by deviceID
+    /// Paired Macs that can't sync until one side updates, by device ID.
+    private(set) var incompatiblePeers: [String: IncompatiblePeer] = [:]
     private(set) var lastSyncSource: String?
     private(set) var history: [HistoryItem] = []       // recent clipboard, newest first (in-memory)
 
@@ -117,20 +119,34 @@ final class SyncEngine {
         return (s.contentLabel, s.totalBytes)
     }
 
-    init(config: Config) {
+    /// `watcher` and `pinsURL` are injectable so tests never touch the user's
+    /// clipboard or saved pins.
+    init(config: Config, watcher: ClipboardWatcher? = nil, pinsURL: URL = PinStore.fileURL) {
         self.config = config
+        self.watcher = watcher ?? ClipboardWatcher()
+        self.pinsURL = pinsURL
+        pins = PinStore.load(from: pinsURL)
         transport = Transport(config: config)
 
-        watcher.maxBytes = config.maxClipBytes
-        watcher.isPaused = { false }   // we gate in handleLocal; still want to observe copies to serve requests
-        watcher.enabledKinds = { [weak self] in MainActor.assumeIsolated { self?.config.enabledKinds ?? [.text] } }
-        watcher.cacheCap = { [weak self] in MainActor.assumeIsolated { self?.config.receivedCacheCap ?? 200_000_000 } }
-        watcher.onLocalCopy = { [weak self] snap, hash in MainActor.assumeIsolated { self?.handleLocal(snap, hash) } }
+        self.watcher.maxBytes = config.maxClipBytes
+        self.watcher.isPaused = { false }   // we gate in handleLocal; still want to observe copies to serve requests
+        self.watcher.enabledKinds = { [weak self] in MainActor.assumeIsolated { self?.config.enabledKinds ?? [.text] } }
+        self.watcher.cacheCap = { [weak self] in MainActor.assumeIsolated { self?.config.receivedCacheCap ?? 200_000_000 } }
+        self.watcher.onLocalCopy = { [weak self] snap, hash in MainActor.assumeIsolated { self?.handleLocal(snap, hash) } }
+
+        self.watcher.onFilesSkipped = { [weak self] count in
+            MainActor.assumeIsolated {
+                guard let self, self.skippedFiles != count else { return }
+                self.skippedFiles = count
+                self.onStatusChange?()
+            }
+        }
 
         transport.onMessage = { [weak self] msg, verifiedKey in MainActor.assumeIsolated { self?.handleRemote(msg, verifiedKey: verifiedKey) } }
         transport.helloProvider = { [config] binding in SyncEngine.makeIdentityHello(config: config, binding: binding) }
         transport.trustedAnnounceProvider = { [weak self] in MainActor.assumeIsolated { self?.makeAnnounce() } }
         transport.onConnectedPeersChanged = { [weak self] dict in MainActor.assumeIsolated { self?.updateConnected(dict) } }
+        transport.onIncompatiblePeer = { [weak self] peer in MainActor.assumeIsolated { self?.noteIncompatible(peer) } }
         // A network change can flip the Wi-Fi allowlist verdict; refresh the
         // status UI so the menu bar doesn't keep showing the old network's state
         // until something happens to try to send.
@@ -174,6 +190,7 @@ final class SyncEngine {
     /// the new PSK immediately. Peers drop until they also have the new code.
     func reloadPairing() {
         peers.removeAll()
+        incompatiblePeers.removeAll()
         if config.canConnect { transport.restart(reason: "pairing code changed") }
         onStatusChange?()
     }
@@ -182,6 +199,7 @@ final class SyncEngine {
     /// sides exchange identity proofs and fresh clipboard metadata.
     func trustedDevicesChanged() {
         peers.removeAll()
+        incompatiblePeers.removeAll()
         if config.canConnect { transport.restart(reason: "trusted devices changed") }
         onStatusChange?()
     }
@@ -194,6 +212,7 @@ final class SyncEngine {
     /// pairing code), this just brings it up.
     func resync() {
         Log.trace("engine", "manual reconnect requested")
+        incompatiblePeers.removeAll()   // a Mac that still can't sync reports itself again
         // Give the user's own attempt the same grace the watchdog gives its own,
         // so the watchdog doesn't spend a ladder step rebuilding again a moment
         // later. It still escalates normally if this attempt doesn't take.
@@ -395,7 +414,7 @@ final class SyncEngine {
         m.hash = snap.hash
         m.size = snap.totalBytes
         m.contentType = snap.contentLabel
-        m.text = snap.plainText
+        m.text = Self.wireText(snap)
         m.parts = snap.wireParts
         config.identity.sign(&m)
         recordHistory(snap, snap.hash, source: "\(config.deviceName) (shared)")
@@ -411,6 +430,10 @@ final class SyncEngine {
     /// A local copy the secret guard held back from syncing (cleared by the
     /// next copy or by releaseHeldSecret). Pull serving skips it too.
     private(set) var heldSecret: (hash: String, reason: String)?
+
+    /// How many files of the last local file copy were left out of the clip
+    /// (too large, or unreadable). 0 once the clipboard moves on.
+    private(set) var skippedFiles = 0
 
     /// "Send anyway": lift the hold and, in Mirror mode, broadcast the clip
     /// that was held (Manual peers can now pull it).
@@ -673,6 +696,7 @@ final class SyncEngine {
         // A file clip whose files could not be written leaves the clipboard
         // untouched: it still holds the user's own content, not this clip.
         if snap.files.isEmpty || !urls.isEmpty {
+            skippedFiles = 0            // that copy is no longer on the clipboard
             localHash = hash            // our clipboard now equals this; don't re-announce it
             localSnapshot = snap
             localTimestamp = now()
@@ -713,6 +737,10 @@ final class SyncEngine {
             return
         }
         let slices = ClipChunker.slices(of: payload)
+        guard slices.count <= ClipChunker.maxSlices else {
+            Log.error("clip too large to send (\(payload.count) bytes encoded) — not sent")
+            return
+        }
         Log.trace("sync", "chunking \(payload.count)B clip into \(slices.count) slices")
         for slice in slices {
             var m = Message(type: .chunk, deviceID: config.deviceID, deviceName: config.deviceName)
@@ -741,7 +769,7 @@ final class SyncEngine {
         guard receiveAllowed, verifiedKey != nil,
               let hash = msg.hash, let index = msg.chunkIndex, let total = msg.chunkTotal,
               let b64 = msg.chunkData, let data = Data(base64Encoded: b64),
-              total > 0, total <= 256, index >= 0, index < total else { return }
+              total > 0, total <= ClipChunker.maxSlices, index >= 0, index < total else { return }
         guard now() - msg.timestamp <= replayWindow, !isReplayedClip(msg) else { return }
 
         // Stale-transfer sweep + per-transfer byte cap (the local clip limit
@@ -794,7 +822,8 @@ final class SyncEngine {
 
     // MARK: - Pinned clips (persistent + synced)
 
-    private(set) var pins: [PinnedClip] = PinStore.load()
+    private(set) var pins: [PinnedClip]
+    private let pinsURL: URL
 
     /// Pin a clip: persist locally and broadcast a signed `pin` carrying the
     /// full content so every Mac keeps it past restarts. Explicit action —
@@ -837,14 +866,14 @@ final class SyncEngine {
         pins.removeAll { $0.hash == pinned.hash }
         pins.insert(pinned, at: 0)
         if pins.count > PinStore.maxPins { pins.removeLast(pins.count - PinStore.maxPins) }
-        PinStore.save(pins)
+        PinStore.save(pins, to: pinsURL)
         onStatusChange?()
     }
 
     private func removePinLocally(hash: String) {
         guard pins.contains(where: { $0.hash == hash }) else { return }
         pins.removeAll { $0.hash == hash }
-        PinStore.save(pins)
+        PinStore.save(pins, to: pinsURL)
         onStatusChange?()
     }
 
@@ -1078,12 +1107,23 @@ final class SyncEngine {
         onStatusChange?()
     }
 
+    private func noteIncompatible(_ peer: IncompatiblePeer) {
+        // The claim is unproven, so it may only speak for a Mac the user
+        // approved that isn't connected right now.
+        guard config.trustedDevices[peer.id] != nil, peers[peer.id]?.online != true else { return }
+        // It re-dials every few seconds; refresh the menu only when something changed.
+        guard incompatiblePeers[peer.id] != peer else { return }
+        incompatiblePeers[peer.id] = peer
+        onStatusChange?()
+    }
+
     private func updateConnected(_ dict: [String: PeerConnectionInfo]) {
         let online = Set(dict.keys)
         // Peers are here: the transport is provably working, so arm the watchdog
         // for the future and clear any accumulated backoff.
         if !online.isEmpty { watchdog.notePeerOnline(at: now()) }
         for (id, info) in dict {
+            incompatiblePeers[id] = nil   // it connected, so it has updated
             // Metadata from a previous key belongs to that old identity.
             var p = peers[id]?.publicKey == info.publicKey
                 ? (peers[id] ?? PeerClip(name: info.name))
@@ -1144,11 +1184,19 @@ final class SyncEngine {
         m.hash = h
         m.size = snap.totalBytes
         m.contentType = snap.contentLabel
-        m.text = snap.plainText
+        m.text = Self.wireText(snap)
         m.parts = snap.wireParts
         m.files = snap.wireFiles.isEmpty ? nil : snap.wireFiles
         config.identity.sign(&m)
         return m
+    }
+
+    /// The plain-text copy that rides beside `parts` for old receivers. Every
+    /// receiver prefers `parts`, so a large clip leaves the copy out: sending
+    /// the text twice pushed a clip near the size limit past the slice and
+    /// frame-rate limits, and it never arrived.
+    nonisolated static func wireText(_ snap: ClipSnapshot) -> String? {
+        snap.totalBytes > ClipChunker.sliceBytes ? nil : snap.plainText
     }
 
     /// Reconstruct a snapshot from a clip message (falls back to legacy text).

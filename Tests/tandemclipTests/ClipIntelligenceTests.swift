@@ -1,4 +1,5 @@
 import XCTest
+import NaturalLanguage
 import AppKit
 @testable import tandemclip
 
@@ -32,24 +33,25 @@ final class ClipIntelligenceTests: XCTestCase {
         XCTAssertTrue(text?.contains("4821") == true, "got: \(text ?? "nil")")
     }
 
-    func testIndexSemanticAndOCRSearch() {
+    func testIndexSemanticAndOCRSearch() throws {
         let index = ClipIndex()   // fresh instance, not the shared one
-        let docker = textItem("docker compose up -d --build the whole stack after pulling latest images")
+        let meeting = textItem("the meeting with the accountant moved to thursday afternoon")
         let cake = textItem("grandma's carrot cake recipe: flour, sugar, carrots, walnuts")
         let shot = HistoryItem(snapshot: ClipSnapshot(parts: [.png: textImageData("Wire transfer 99031 confirmation")]),
                                hash: "h-img", timestamp: 0, label: "image", source: "Home")
-        index.index([docker, cake, shot])
+        index.index([meeting, cake, shot])
         index.waitForIndexing()
 
         // OCR text is retrievable and keyword-searchable.
         XCTAssertTrue(index.ocrText(for: "h-img")?.contains("99031") == true)
 
-        // Semantic: paraphrase with no exact keyword ("container" vs docker).
-        let matches = index.semanticHashes(for: "start the containers")
-        if !matches.isEmpty {   // embeddings available on this machine
-            XCTAssertTrue(matches.contains(docker.hash))
-            XCTAssertFalse(matches.contains(cake.hash), "cake recipe should not match containers")
-        }
+        // Semantic: a paraphrase that isn't a substring of the clip. (Pick pairs by
+        // measuring: the embedding puts "start the containers" far from a docker command.)
+        try XCTSkipIf(NLEmbedding.sentenceEmbedding(for: .english) == nil,
+                      "no sentence embedding on this Mac")
+        let matches = index.semanticHashes(for: "reschedule accountant meeting")
+        XCTAssertTrue(matches.contains(meeting.hash))
+        XCTAssertFalse(matches.contains(cake.hash), "a cake recipe is not a meeting")
     }
 
     func testPickerQueryUsesBodyOCRAndSemantic() {

@@ -91,9 +91,16 @@ fi
 if [[ "${PREFLIGHT_ONLY:-}" == "1" ]]; then
     PREFLIGHT_START_HEAD="$(git rev-parse HEAD 2>/dev/null || true)"
     PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-crashbox-artifact-receipt.py
+    # The private repository has every private-only test; only the public mirror (which
+    # lacks the symbol upload script) may skip one. One that went missing is a failure.
+    missing_private() {
+        [[ -f Scripts/upload-dsym.sh ]] || return 0
+        echo "error: $1 is missing; the gate will not skip it." >&2
+        exit 1
+    }
     if [[ -f Scripts/test-upload-dsym.py ]]; then
         PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-upload-dsym.py
-    fi
+    else missing_private test-upload-dsym.py; fi
     PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-prepared-release.py
     PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-reporting-disabled-rollback.py
     PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-push-guard.py
@@ -103,35 +110,55 @@ if [[ "${PREFLIGHT_ONLY:-}" == "1" ]]; then
     # which an unconditional line names a file that did not ship.
     if [[ -f Scripts/test-crashbox-rollout-proof.py ]]; then
         PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-crashbox-rollout-proof.py
-    fi
+    else missing_private test-crashbox-rollout-proof.py; fi
     if [[ -f Scripts/test-publish-repo.py ]]; then
         PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-publish-repo.py
-    fi
+    else missing_private test-publish-repo.py; fi
     if [[ -f Scripts/lint-public-safe.sh ]]; then
         if git rev-parse --verify -q origin/main >/dev/null 2>&1; then
             bash Scripts/lint-public-safe.sh --diff origin/main
         else
             bash Scripts/lint-public-safe.sh
         fi
-    fi
+    else missing_private lint-public-safe.sh; fi
     if [[ -f Scripts/test-release-adoption.sh ]]; then
         bash Scripts/test-release-adoption.sh
-    fi
+    else missing_private test-release-adoption.sh; fi
+    bash Scripts/test-release-entry-main-guard.sh
+    bash Scripts/test-release-cask-url.sh
+    PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-github-release-asset.py
+    PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-site-csp.py
     PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-package-dsym.py
     PYTHONDONTWRITEBYTECODE=1 python3 Scripts/test-dsym-source-proof.py
     # The untracked private backup script: a branch only behind the remote is covered,
     # not a failure. Skips itself where that script is absent.
-    if [[ -f Scripts/test-backup-repo.sh ]]; then bash Scripts/test-backup-repo.sh; fi
+    if [[ -f Scripts/test-backup-repo.sh ]]; then bash Scripts/test-backup-repo.sh
+    else missing_private test-backup-repo.sh; fi
     # The release kit: its pin (the vendored copy is exactly the version it claims) and
     # every kit test, run on these exact bytes. Seconds.
     bash Scripts/release-kit/check.sh
+    # The app's own suite. Its output goes to a log so a failure is readable.
+    SWIFT_TEST_LOG="$(mktemp -t tandemclip-swift-test)"
+    if ! swift test --build-system native >"$SWIFT_TEST_LOG" 2>&1; then
+        grep -E 'error:|Executed ' "$SWIFT_TEST_LOG" | tail -40 >&2 || true
+        echo "error: swift test failed (log: $SWIFT_TEST_LOG)" >&2
+        exit 1
+    fi
+    # The last summary line is the total; zero tests run is not a pass.
+    SWIFT_TESTS="$(grep -oE 'Executed [0-9]+ tests?, with .*failures?' "$SWIFT_TEST_LOG" | tail -1 || true)"
+    if ! [[ "$SWIFT_TESTS" =~ ^Executed\ [1-9] ]]; then
+        echo "error: swift test ran no tests (log: $SWIFT_TEST_LOG)" >&2
+        exit 1
+    fi
+    rm -f "$SWIFT_TEST_LOG"
+    echo "swift test: $SWIFT_TESTS"
     # Record a reusable gate receipt on a clean tree whose HEAD did not move during the gate.
     if [[ "${TANDEMCLIP_SKIP_GATE_RECEIPT:-0}" != "1" && -x Scripts/gate-receipt.sh ]] \
        && [[ -n "$PREFLIGHT_START_HEAD" && "$(git rev-parse HEAD 2>/dev/null || true)" == "$PREFLIGHT_START_HEAD" ]] \
        && [[ -z "$(git status --porcelain --untracked-files=normal 2>/dev/null || echo dirty)" ]]; then
-        Scripts/gate-receipt.sh write . --clean "${CLEAN:-0}" --count "preflight=ok" || true
+        Scripts/gate-receipt.sh write . --clean "${CLEAN:-0}" --count "preflight=ok" --count "swift=$SWIFT_TESTS" || true
     fi
-    echo "preflight ok: $VERSION ($BUILD_NUM) — push hook, changelog, build number, design tokens"
+    echo "preflight ok: $VERSION ($BUILD_NUM) — push hook, changelog, build number, design tokens, tests"
     exit 0
 fi
 
@@ -173,13 +200,22 @@ if [[ -d "$APP_BUNDLE" ]]; then
         exit 1
     fi
     echo "source identity ok: $BAKED_COMMIT"
+    # The test hooks are DEBUG-only; a release binary that still names one honors it.
+    APP_BINARY="$APP_BUNDLE/Contents/MacOS/tandemclip"
+    [[ -f "$APP_BINARY" ]] || { echo "error: no binary at $APP_BINARY" >&2; exit 1; }
+    HOOKS="$(strings - "$APP_BINARY" \
+        | grep -oE 'TANDEMCLIP_TEST_(PULL|REKEY|WAKE|PICKER)' | sort -u | tr '\n' ' ' || true)"
+    if [[ -n "$HOOKS" ]]; then
+        echo "error: $APP_BUNDLE still contains debug test hooks: $HOOKS" >&2
+        exit 1
+    fi
 fi
 
 APPCAST_BUILD="$(perl -0ne 'if (/<sparkle:version>(\d+)<\/sparkle:version>/) { print $1; exit }' "$APPCAST")"
 APPCAST_VERSION="$(perl -0ne 'if (/<sparkle:shortVersionString>([^<]+)<\/sparkle:shortVersionString>/) { print $1; exit }' "$APPCAST")"
 
-if [[ -z "$APPCAST_BUILD" || "$APPCAST_BUILD" -lt "$BUILD_NUM" ]]; then
-    echo "error: appcast latest build (${APPCAST_BUILD:-missing}) is older than bundle build $BUILD_NUM" >&2
+if [[ "$APPCAST_BUILD" != "$BUILD_NUM" ]]; then
+    echo "error: appcast latest build (${APPCAST_BUILD:-missing}) is not the bundle build $BUILD_NUM" >&2
     exit 1
 fi
 

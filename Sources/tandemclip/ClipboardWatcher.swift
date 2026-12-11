@@ -14,7 +14,7 @@ import Darwin
 ///    doesn't bounce back out as a new local copy (echo-loop prevention).
 @MainActor
 final class ClipboardWatcher {
-    private let pasteboard = NSPasteboard.general
+    let pasteboard: NSPasteboard
     /// The pasteboard's current change count: lets the engine tell whether the
     /// clipboard still holds what it last captured or applied.
     var changeCount: Int { pasteboard.changeCount }
@@ -31,12 +31,19 @@ final class ClipboardWatcher {
     ]
 
     var onLocalCopy: ((_ snapshot: ClipSnapshot, _ hash: String) -> Void)?
+    /// How many files of the copy now on the clipboard could not travel (too
+    /// large for the size limit, or unreadable). Called with 0 whenever the
+    /// clipboard changes, then with the count after `onLocalCopy`, which still
+    /// gets the files that can.
+    var onFilesSkipped: ((_ count: Int) -> Void)?
     var maxBytes: Int = 5_000_000
     var isPaused: () -> Bool = { false }
     /// Which representations to capture (text is always included).
     var enabledKinds: () -> Set<ClipKind> = { Set(ClipKind.allCases) }
 
-    init() {
+    /// `pasteboard` is injectable so tests never touch the user's clipboard.
+    init(pasteboard: NSPasteboard = .general) {
+        self.pasteboard = pasteboard
         lastChangeCount = pasteboard.changeCount
     }
 
@@ -50,6 +57,7 @@ final class ClipboardWatcher {
         guard pasteboard.changeCount != lastChangeCount else { return }
         let observedChange = pasteboard.changeCount
         lastChangeCount = observedChange
+        onFilesSkipped?(0)
 
         if isPaused() { return }
 
@@ -85,12 +93,16 @@ final class ClipboardWatcher {
         // file sync is off. Whether the content auto-broadcasts is the
         // engine's decision (config.syncFiles), not a capture concern.
         var files: [ClipFile] = []
+        var skipped = 0
         if isFileCopy {
             let used = parts.values.reduce(0) { $0 + $1.count }
-            files = ClipboardWatcher.collectFiles(fileURLs, maxBytes: maxBytes, initialUsed: used).files
+            (files, skipped) = ClipboardWatcher.collectFiles(fileURLs, maxBytes: maxBytes, initialUsed: used)
         }
 
-        guard !parts.isEmpty || !files.isEmpty else { return }
+        guard !parts.isEmpty || !files.isEmpty else {
+            if skipped > 0, pasteboard.changeCount == observedChange { onFilesSkipped?(skipped) }
+            return
+        }
 
         // Size policy: if over the cap, fall back to text-only; else skip.
         var snapshot = ClipSnapshot(parts: parts, files: files)
@@ -107,6 +119,7 @@ final class ClipboardWatcher {
         // reading; the next poll will inspect the new types before reading data.
         guard pasteboard.changeCount == observedChange else { return }
         onLocalCopy?(snapshot, snapshot.hash)
+        if skipped > 0 { onFilesSkipped?(skipped) }
     }
 
     /// Apply remote content locally (all representations), suppressing the echo

@@ -6,26 +6,8 @@ import AppKit
 /// over the receiver's cap makes it drop the whole connection.
 @MainActor
 final class FrameSizeTests: XCTestCase {
-    private var savedItems: [NSPasteboardItem] = []
     private var savedTrusted: [String: String] = [:]
     private var savedMode: SyncMode = .mirror
-
-    override func setUp() async throws {
-        try await super.setUp()
-        savedItems = (NSPasteboard.general.pasteboardItems ?? []).map { item in
-            let copy = NSPasteboardItem()
-            for t in item.types {
-                if let d = item.data(forType: t) { copy.setData(d, forType: t) }
-            }
-            return copy
-        }
-    }
-
-    override func tearDown() async throws {
-        NSPasteboard.general.clearContents()
-        if !savedItems.isEmpty { NSPasteboard.general.writeObjects(savedItems) }
-        try await super.tearDown()
-    }
 
     func testUntrustedConnectionsGetSmallFrameCap() {
         XCTAssertEqual(Transport.maxFrameBytes(trustedPeer: false, maxClipBytes: 100_000_000), 64_000)
@@ -42,11 +24,11 @@ final class FrameSizeTests: XCTestCase {
     }
 
     private func makeEngine(sent: @escaping (Message) -> Void) -> (SyncEngine, DeviceIdentity) {
-        let engine = SyncEngine(config: Config())
+        let engine = SyncEngine.isolated()
         engine.config.historyEnabled = true
         savedMode = engine.config.mode
         engine.config.mode = .mirror
-        let peer = DeviceIdentity()
+        let peer = DeviceIdentity.peer()
         savedTrusted = engine.config.trustedDevices
         var trusted = savedTrusted
         trusted["d-test-peer"] = peer.publicKeyBase64

@@ -33,12 +33,19 @@ final class ClipboardPickerController {
     /// activate (activation would make us frontmost).
     private var frontAppBundleID: String?
 
+    /// The picker's model, built on first use and kept.
+    func loadModel() -> PickerModel {
+        if let model { return model }
+        let built = makeModel()
+        model = built
+        return built
+    }
+
     func toggle() { (panel?.isVisible ?? false) ? hide() : show() }
 
     func show() {
         frontAppBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        let model = self.model ?? makeModel()
-        self.model = model
+        let model = loadModel()
         model.reload(history: engine.history, peers: engine.syncablePeers(),
                      showCount: config.pickerShowCount, clipUsage: usageString())
         model.presets = config.aiPresets

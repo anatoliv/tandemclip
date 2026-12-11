@@ -35,14 +35,14 @@ final class Config {
     /// Posted (on main) whenever any persisted setting changes.
     static let didChange = Notification.Name("TandemClipConfigDidChange")
 
-    private let defaults = UserDefaults.standard
+    let defaults: UserDefaults
 
     let serviceType = "_tandemclip._tcp"
 
     /// Stable per-install identity, used for the trusted-device pins and
     /// for addressing pull requests to a specific Mac.
     let deviceID: String
-    let identity = DeviceIdentity()
+    let identity: DeviceIdentity
 
     /// Read from the transport queue (via `psk`) and written on main, so it
     /// lives behind `pskLock`.
@@ -59,15 +59,18 @@ final class Config {
     private var pskCache: Data?
     private let pskLock = NSLock()
 
-    init() {
-        // Device ID — generated once, then stable.
-        if let id = defaults.string(forKey: "deviceID"), !id.isEmpty {
-            deviceID = id
-        } else {
-            let id = Config.newDeviceID()
-            defaults.set(id, forKey: "deviceID")
-            deviceID = id
-        }
+    /// Every input is injectable so tests never read or write the user's own
+    /// settings, bootstrap file or hardware identity.
+    init(defaults: UserDefaults = .standard,
+         environment env: [String: String] = ProcessInfo.processInfo.environment,
+         bootstrapFile: URL? = Config.defaultBootstrapFile,
+         hardwareFingerprint: String? = HardwareIdentity.fingerprint()) {
+        self.defaults = defaults
+
+        // Device ID — generated once, then stable on this hardware.
+        deviceID = Config.resolveDeviceID(defaults: defaults, hardware: hardwareFingerprint,
+                                          rotateKey: DeviceIdentity.rotateKey)
+        identity = DeviceIdentity()
 
         // Pairing code resolution, in order:
         //  - TANDEMCLIP_SET_CODE  → persist this code into the Keychain (one-shot
@@ -79,8 +82,7 @@ final class Config {
         // CRUCIAL: if the Keychain item EXISTS but can't be read (access denied
         // after a re-sign, or locked), we must NOT generate a new code — doing so
         // overwrites the real secret and silently un-pairs this Mac from the fleet.
-        let env = ProcessInfo.processInfo.environment
-        let bootstrapCode = Config.consumeBootstrapCode()
+        let bootstrapCode = Config.consumeBootstrapCode(at: bootstrapFile)
         if let fileCode = bootstrapCode, Config.isAcceptablePairingCode(fileCode) {
             // A one-shot code file dropped by deploy tooling. The app persists it
             // into the Keychain here (running in the GUI session, so the write
@@ -136,14 +138,62 @@ final class Config {
         // Runtime pause starts from the persisted preference.
         paused = defaults.bool(forKey: "paused") || defaults.bool(forKey: "startPaused")
 
-        // Test/headless override for mode (mirrors the pairing-code override).
-        if let m = ProcessInfo.processInfo.environment["TANDEMCLIP_MODE"],
+#if DEBUG
+        // Test/headless override for mode.
+        if let m = env["TANDEMCLIP_MODE"],
            let parsed = SyncMode(rawValue: m) {
             defaults.set(parsed.rawValue, forKey: "mode")
         }
+#endif
     }
 
     // MARK: - Identity
+
+    private static let hardwareKey = "tandemclip.identity.hardware"
+    private static let identityResetKey = "tandemclip.identity.resetNotice"
+
+    /// This install's device ID. Migration Assistant copies both the ID and the
+    /// signing key to the new Mac, and two Macs with one ID each treat the
+    /// other as themselves and never sync. So the ID is tied to the hardware it
+    /// was made on: on different hardware this Mac takes a new ID and key, and
+    /// its other Macs have to approve it again.
+    ///
+    /// An install from before the hardware was recorded (or one whose hardware
+    /// can't be read) keeps its ID. If the Keychain refuses the new key nothing
+    /// changes, so the next launch tries again.
+    static func resolveDeviceID(defaults: UserDefaults, hardware: String?,
+                                rotateKey: () -> Bool) -> String {
+        let stored = defaults.string(forKey: "deviceID").flatMap { $0.isEmpty ? nil : $0 }
+        let recorded = defaults.string(forKey: hardwareKey)
+        guard let stored else {
+            let id = newDeviceID()
+            defaults.set(id, forKey: "deviceID")
+            if let hardware { defaults.set(hardware, forKey: hardwareKey) }
+            return id
+        }
+        guard let hardware, recorded != hardware else { return stored }
+        guard recorded != nil else {
+            defaults.set(hardware, forKey: hardwareKey)
+            return stored
+        }
+        guard rotateKey() else {
+            Log.error("settings came from another Mac but the new signing key could not be saved — keeping the old identity")
+            return stored
+        }
+        let id = newDeviceID()
+        defaults.set(id, forKey: "deviceID")
+        defaults.set(hardware, forKey: hardwareKey)
+        defaults.set(true, forKey: identityResetKey)
+        Log.error("settings came from another Mac — this Mac now has its own identity and needs approving again")
+        return id
+    }
+
+    /// True after this Mac took a new identity, until the user has seen why
+    /// their other Macs need to approve it again.
+    var identityResetNotice: Bool {
+        get { defaults.bool(forKey: Self.identityResetKey) }
+        set { set(Self.identityResetKey, newValue) }
+    }
 
     /// Name shown to peers: the user override if set, else the system name.
     var deviceName: String {
@@ -633,16 +683,18 @@ final class Config {
         return "d-" + (0..<12).map { _ in String(alphabet.randomElement()!) }.joined()
     }
 
+    static var defaultBootstrapFile: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("TandemClip/pairing-code.txt")
+    }
+
     /// One-shot heal: read (and delete) a pairing code dropped as a plain file at
     /// <AppSupport>/TandemClip/pairing-code.txt. Lets deploy tooling set the code
     /// over ssh (file write) while the Keychain write happens here in the GUI
     /// session. Returns nil if the file is absent/empty.
-    static func consumeBootstrapCode() -> String? {
+    static func consumeBootstrapCode(at url: URL?) -> String? {
         let fm = FileManager.default
-        guard let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-        else { return nil }
-        let url = support.appendingPathComponent("TandemClip/pairing-code.txt")
-        guard secureBootstrapFile(url) else { return nil }
+        guard let url, secureBootstrapFile(url) else { return nil }
         guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         try? fm.removeItem(at: url)
         let code = raw.trimmingCharacters(in: .whitespacesAndNewlines)

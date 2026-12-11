@@ -10,6 +10,11 @@ enum ClipChunker {
     /// Encoded clip messages up to this size go as one normal frame.
     static let directLimit = 6_000_000
 
+    /// Most slices one clip may arrive in; every release drops a transfer that
+    /// claims more. Senders stay well under it: the largest clip setting
+    /// (100 MB) encodes to about 134 slices.
+    static let maxSlices = 256
+
     struct Slice: Equatable {
         let index: Int
         let total: Int

@@ -3,8 +3,8 @@ cask "tandemclip" do
   # sparkle:version, and Homebrew's Sparkle livecheck strategy reports them as one
   # comma value. Pinning only the short version fails `brew audit --online` with
   # "differs from ... retrieved by livecheck" and breaks autobumping.
-  version "0.25.7,69"
-  sha256 "23a2ec56b4805c7bb06d7e93d9b2a33fce46bbdb1721434483c9f4d94ede8c14"
+  version "0.25.8,70"
+  sha256 "7eb4465c6150e44f234d8c642501d7c082e52d446e0b591970c6976f79a393fb"
 
   url "https://tandemclip.com/TandemClip_#{version.csv.first}_aarch64.dmg"
   name "TandemClip"

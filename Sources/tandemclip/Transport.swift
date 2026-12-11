@@ -8,6 +8,32 @@ struct PeerConnectionInfo {
     let publicKey: String?
 }
 
+/// A Mac that knows the pairing code but speaks another protocol version. It
+/// got no further than that, so its ID and name are only what it claims.
+struct IncompatiblePeer: Equatable {
+    let id: String
+    let name: String
+    /// It is ahead of us, so this Mac is the one to update.
+    let isNewer: Bool
+
+    init(_ header: FrameHeader) {
+        id = header.deviceID
+        // The name is whatever that Mac says it is, and it goes in a menu.
+        // Cut by scalar: one Character can carry any number of combining marks.
+        let line = String(String.UnicodeScalarView(header.deviceName.unicodeScalars.prefix(40)))
+            .components(separatedBy: .controlCharacters).joined(separator: " ")
+        name = line.isEmpty ? "A Mac" : line
+        isNewer = header.version > Message.protocolVersion
+    }
+}
+
+/// The fields every protocol version has had.
+struct FrameHeader: Decodable {
+    let version: Int
+    let deviceID: String
+    let deviceName: String
+}
+
 /// LAN peer-to-peer transport: Bonjour discovery + PSK-TLS connections.
 ///
 /// - Advertises `_tandemclip._tcp` via an NWListener and discovers peers with
@@ -37,7 +63,13 @@ final class Transport: @unchecked Sendable {
     // replay checks sit above it.
     private var inboundFrameTimes: [ObjectIdentifier: [Double]] = [:]
     private let inboundFrameWindow: Double = 10
-    private let inboundFrameMax = 200   // ~20 frames/s sustained per connection
+
+    /// Frames one connection may send per window. 200 (~20/s) covers ordinary
+    /// use; from a trusted Mac, a large clip setting allows two full clips of slices.
+    nonisolated static func maxInboundFrames(maxClipBytes: Int, trusted: Bool) -> Int {
+        // A clip's encoded form is at most three times its size (see handleChunk).
+        trusted ? max(200, 2 * (maxClipBytes * 3 / ClipChunker.sliceBytes + 1)) : 200
+    }
 
     // Reconnection state (all touched only on `queue`):
     private var visibleEndpoints: [String: NWEndpoint] = [:]  // key -> currently-advertised peer
@@ -93,6 +125,8 @@ final class Transport: @unchecked Sendable {
     var helloProvider: ((Data) -> Message?)?
     /// Clipboard metadata is sent only after the peer proves a pinned key.
     var trustedAnnounceProvider: (() -> Message?)?
+    /// A paired Mac speaks a protocol version this one doesn't. Main thread.
+    var onIncompatiblePeer: ((IncompatiblePeer) -> Void)?
     /// Fired on the main thread whenever the network path changes, so the app can
     /// re-evaluate the Wi-Fi allowlist and refresh its status UI.
     var onPathChange: (() -> Void)?
@@ -101,7 +135,11 @@ final class Transport: @unchecked Sendable {
         self.config = config
     }
 
+    /// True once `start()` has been called: the network is, or is coming, up.
+    private(set) var hasStarted = false
+
     func start() {
+        hasStarted = true
         queue.async { [weak self] in
             guard let self = self else { return }
             Log.trace("transport", "starting as \"\(self.config.deviceName)\", service \(self.config.serviceType)")
@@ -370,12 +408,20 @@ final class Transport: @unchecked Sendable {
             pskData as __DispatchData,
             idData as __DispatchData
         )
-        // TLS_AES_128_GCM_SHA256 (0x1301) — required so both ends agree on a
-        // PSK-compatible TLS 1.3 ciphersuite.
+        // TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256: a fresh key exchange for
+        // every connection. Without it the platform picks plain
+        // TLS_PSK_WITH_AES_128_GCM_SHA256, whose keys follow from the pairing
+        // code and the handshake alone, so anyone who knows the code (a Mac we
+        // revoked, say) could decrypt a recording of two others' traffic.
+        // Releases up to 0.25.7 only offer the plain suite and still connect.
         sec_protocol_options_append_tls_ciphersuite(
             tls.securityProtocolOptions,
-            tls_ciphersuite_t(rawValue: 0x1301)!
+            tls_ciphersuite_t(rawValue: 0xCCAC)!
         )
+
+        // Never below TLS 1.2. Not 1.3: Network.framework can't do a pre-shared
+        // key there, and no connection would succeed.
+        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
 
         let params = NWParameters(tls: tls)
         // TCP keepalive so a peer that vanishes without a clean close (sleep,
@@ -527,6 +573,15 @@ final class Transport: @unchecked Sendable {
             switch state {
             case .ready:
                 Log.trace("tls", "handshake ok, peer ready: \(conn.endpoint)")
+                guard Self.isAcceptableTLS(Self.negotiatedTLS(on: conn)) else {
+                    Log.error("peer connection is below TLS 1.2 — refusing it")
+                    conn.cancel(); return
+                }
+                // 0xccac has forward secrecy; 0xa8 is a Mac on 0.25.7 or earlier.
+                if let tls = conn.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata {
+                    let suite = sec_protocol_metadata_get_negotiated_tls_ciphersuite(tls.securityProtocolMetadata)
+                    Log.trace("tls", "cipher suite 0x\(String(suite.rawValue, radix: 16)) with \(conn.endpoint)")
+                }
                 guard let binding = Self.channelBinding(on: conn) else {
                     Log.error("TLS exporter unavailable — refusing peer connection")
                     conn.cancel(); return
@@ -589,11 +644,18 @@ final class Transport: @unchecked Sendable {
     /// single connection exceeds `inboundFrameMax` frames in `inboundFrameWindow`
     /// seconds; the caller then drops the connection (reconcile re-dials later).
     private func allowInboundFrame(_ id: ObjectIdentifier) -> Bool {
-        let t = Date().timeIntervalSince1970
-        var times = (inboundFrameTimes[id] ?? []).filter { t - $0 <= inboundFrameWindow }
-        guard times.count < inboundFrameMax else { inboundFrameTimes[id] = times; return false }
-        times.append(t)
-        inboundFrameTimes[id] = times
+        let trusted = identity[id].map { config.isTrusted($0.id, publicKey: $0.publicKey) } ?? false
+        return Self.admitFrame(&inboundFrameTimes[id, default: []], now: Date().timeIntervalSince1970,
+                               window: inboundFrameWindow,
+                               max: Self.maxInboundFrames(maxClipBytes: config.maxClipBytes, trusted: trusted))
+    }
+
+    /// Sliding-window count: records a frame at `now` and returns true, or
+    /// returns false when `max` frames already arrived within `window`.
+    nonisolated static func admitFrame(_ times: inout [Double], now: Double, window: Double, max: Int) -> Bool {
+        times.removeAll { now - $0 > window }
+        guard times.count < max else { return false }
+        times.append(now)
         return true
     }
 
@@ -678,62 +740,22 @@ final class Transport: @unchecked Sendable {
                 Log.trace("tls", "inbound frame flood on \(conn.endpoint) — cancelling")
                 conn.cancel(); return
             }
-            if let body = data, body.count == length,
-               let msg = try? JSONDecoder().decode(Message.self, from: body) {
-                guard msg.version == 3 else { conn.cancel(); return }
-                // A frame carrying our own deviceID is either a loopback/self
-                // connection (stale Bonjour resolution of our own service — the
-                // first frame arrives before any identity is learned) or a peer
-                // relaying our own broadcast back to us (gossip echo). Cancel
-                // the former; for the latter just skip the frame — cancelling
-                // would churn a healthy peer connection on every relay.
-                if msg.deviceID == self.config.deviceID {
-                    if self.identity[id] == nil {
-                        Log.trace("tls", "self-connection detected — dropping \(conn.endpoint)")
-                        conn.cancel(); return
-                    }
-                    // Identified peer echoing us — skip the frame, keep reading.
-                } else {
+            if let body = data, body.count == length {
+                switch Self.judge(body, ownID: self.config.deviceID, peer: self.identity[id],
+                                  binding: self.channelBindings[id], isTrusted: self.config.isTrusted) {
+                case .cancel:
+                    conn.cancel(); return
+                case let .incompatible(peer):
+                    Log.trace("tls", "\(peer.name) speaks another protocol version — cancelling")
+                    DispatchQueue.main.async { self.onIncompatiblePeer?(peer) }
+                    conn.cancel(); return
+                case .skip:
+                    break
+                case let .deliver(msg, publicKey):
                     Log.trace("sync", "recv \(msg.type.rawValue) \(length)B from \(msg.deviceName)")
-                    let publicKey = DeviceIdentity.verifiedPublicKey(for: msg)
-                    guard let publicKey else { conn.cancel(); return }
-                    if let peer = self.identity[id] {
-                        // A connection is bound to its first signed identity.
-                        // Other origins may appear only as signed gossip from
-                        // a trusted peer; another announce cannot rename it.
-                        if msg.type == .announce &&
-                           (peer.id != msg.deviceID || peer.publicKey != publicKey) {
-                            conn.cancel(); return
-                        }
-                        if self.config.isTrusted(peer.id, publicKey: peer.publicKey),
-                           self.config.isTrusted(msg.deviceID, publicKey: publicKey) {
-                            DispatchQueue.main.async { self.onMessage?(msg, publicKey) }
-                        }
-                    } else {
-                        // The first frame is an identity-only proof. No clip,
-                        // request, or metadata is accepted before this step.
-                        guard let binding = self.channelBindings[id],
-                              Self.isIdentityHello(msg, binding: binding) else { conn.cancel(); return }
-                        self.identity[id] = PeerConnectionInfo(id: msg.deviceID,
-                                                               name: msg.deviceName,
-                                                               publicKey: publicKey)
-                        self.notifyPeers()
-                        if self.config.isTrusted(msg.deviceID, publicKey: publicKey) {
-                            // SyncEngine's clipboard snapshot is main-thread
-                            // state; build the announcement there, then return
-                            // to the transport queue for the final trust check.
-                            DispatchQueue.main.async { [weak self] in
-                                guard let self = self,
-                                      let announce = self.trustedAnnounceProvider?() else { return }
-                                self.queue.async {
-                                    guard self.readyIDs.contains(id),
-                                          let peer = self.identity[id],
-                                          self.config.isTrusted(peer.id, publicKey: peer.publicKey) else { return }
-                                    self.sendFrame(announce, on: conn)
-                                }
-                            }
-                        }
-                    }
+                    DispatchQueue.main.async { self.onMessage?(msg, publicKey) }
+                case let .identify(peer):
+                    self.identify(peer, on: conn)
                 }
             }
             if err == nil && !done {
@@ -744,7 +766,90 @@ final class Transport: @unchecked Sendable {
         }
     }
 
+    /// What to do with one received frame.
+    enum FrameVerdict {
+        /// End the connection.
+        case cancel
+        /// End the connection and tell the user this Mac needs an update.
+        case incompatible(IncompatiblePeer)
+        /// Ignore the frame, keep the connection.
+        case skip
+        /// The first frame: a valid identity proof.
+        case identify(PeerConnectionInfo)
+        /// A verified message from a trusted Mac.
+        case deliver(Message, publicKey: String)
+    }
+
+    /// Judge one frame. `peer` is the identity this connection already proved,
+    /// nil before its hello; `binding` is this TLS connection's exporter.
+    nonisolated static func judge(_ body: Data, ownID: String, peer: PeerConnectionInfo?, binding: Data?,
+                                  isTrusted: (String, String?) -> Bool) -> FrameVerdict {
+        guard let msg = try? JSONDecoder().decode(Message.self, from: body),
+              msg.version == Message.protocolVersion else {
+            // Another version's frame may not decode as one of ours at all, but
+            // it still says its version.
+            guard let header = try? JSONDecoder().decode(FrameHeader.self, from: body),
+                  header.version != Message.protocolVersion else { return .skip }
+            // Our own advert, or a peer that already proved it speaks this version.
+            guard peer == nil, header.deviceID != ownID else { return .cancel }
+            return .incompatible(IncompatiblePeer(header))
+        }
+        // A frame carrying our own deviceID is either a loopback/self
+        // connection (stale Bonjour resolution of our own service — the first
+        // frame arrives before any identity is learned) or a peer relaying our
+        // own broadcast back to us (gossip echo). End the former; for the
+        // latter just skip the frame — cancelling would churn a healthy peer
+        // connection on every relay.
+        if msg.deviceID == ownID { return peer == nil ? .cancel : .skip }
+        guard let publicKey = DeviceIdentity.verifiedPublicKey(for: msg) else { return .cancel }
+        guard let peer else {
+            // The first frame is an identity-only proof. No clip, request, or
+            // metadata is accepted before this step.
+            guard let binding, isIdentityHello(msg, binding: binding) else { return .cancel }
+            return .identify(PeerConnectionInfo(id: msg.deviceID, name: msg.deviceName, publicKey: publicKey))
+        }
+        // A connection is bound to its first signed identity. Other origins may
+        // appear only as signed gossip from a trusted peer; another announce
+        // cannot rename it.
+        if msg.type == .announce && (peer.id != msg.deviceID || peer.publicKey != publicKey) { return .cancel }
+        guard isTrusted(peer.id, peer.publicKey), isTrusted(msg.deviceID, publicKey) else { return .skip }
+        return .deliver(msg, publicKey: publicKey)
+    }
+
+    /// A connection proved its identity: list it, and if it's a Mac we trust,
+    /// send it our clipboard metadata.
+    private func identify(_ peer: PeerConnectionInfo, on conn: NWConnection) {
+        let id = ObjectIdentifier(conn)
+        identity[id] = peer
+        notifyPeers()
+        guard config.isTrusted(peer.id, publicKey: peer.publicKey) else { return }
+        // SyncEngine's clipboard snapshot is main-thread state; build the
+        // announcement there, then return to the transport queue for the final
+        // trust check.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let announce = self.trustedAnnounceProvider?() else { return }
+            self.queue.async {
+                guard self.readyIDs.contains(id), let peer = self.identity[id],
+                      self.config.isTrusted(peer.id, publicKey: peer.publicKey) else { return }
+                self.sendFrame(announce, on: conn)
+            }
+        }
+    }
+
     // MARK: - Send
+
+    static func negotiatedTLS(on conn: NWConnection) -> tls_protocol_version_t? {
+        (conn.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata).map {
+            sec_protocol_metadata_get_negotiated_tls_protocol_version($0.securityProtocolMetadata)
+        }
+    }
+
+    /// The versions a peer connection may run on. Checked on the live
+    /// connection as well as requested, so the floor doesn't rest on the
+    /// request alone.
+    nonisolated static func isAcceptableTLS(_ version: tls_protocol_version_t?) -> Bool {
+        version == .TLSv12 || version == .TLSv13
+    }
 
     /// Both sides of one TLS connection derive the same exporter. A captured
     /// hello cannot verify on another connection, even with the shared PSK.
@@ -763,7 +868,7 @@ final class Transport: @unchecked Sendable {
     }
 
     static func isIdentityHello(_ msg: Message, binding: Data) -> Bool {
-        msg.version == 3 && msg.type == .announce && msg.hash == nil && msg.preview == nil &&
+        msg.version == Message.protocolVersion && msg.type == .announce && msg.hash == nil && msg.preview == nil &&
         msg.size == nil && msg.parts == nil && msg.files == nil &&
         msg.text == nil && msg.chunkIndex == nil && msg.chunkTotal == nil &&
         msg.chunkData == nil && msg.channelBinding == binding.base64EncodedString()

@@ -4,21 +4,15 @@ import Security
 /// Minimal login-Keychain store for the pairing secret. Generic-password items
 /// under the app's service; created and read by the app itself, so no prompt.
 enum KeychainStore {
-#if DEBUG
-    /// Tests and dev builds must not read the *installed* app's items. Those were
-    /// created by a differently-signed binary, so macOS raises an ACL prompt and
-    /// blocks `SecItemCopyMatching` until someone clicks it — which hangs the
-    /// whole test run. Pointing tests at their own service keeps them hermetic:
-    /// the test binary creates the item, so it can always read it back, and the
-    /// real identity signing key is never touched (deleting or rotating it would
-    /// invalidate every peer's trusted-device entry).
-    ///
-    /// Compiled out of release builds, so a shipped app always uses the real
-    /// service no matter what the environment says.
-    private static let service = ProcessInfo.processInfo.environment["TANDEMCLIP_KEYCHAIN_SERVICE"]
-        ?? "com.tandemclip"
-#else
     private static let service = "com.tandemclip"
+
+#if DEBUG
+    /// Under XCTest every item lives in memory. The installed app's items belong
+    /// to a differently signed binary, so reading them from a test run raises an
+    /// ACL prompt (or fails), and writing them could replace the real pairing
+    /// code or signing key. Compiled out of release builds.
+    nonisolated(unsafe) static var testStore: InMemoryKeychain? =
+        NSClassFromString("XCTestCase") != nil ? InMemoryKeychain() : nil
 #endif
 
     static func get(_ account: String) -> String? { getStatus(account).value }
@@ -36,6 +30,9 @@ enum KeychainStore {
     }
 
     static func getDataStatus(_ account: String) -> (value: Data?, status: OSStatus) {
+#if DEBUG
+        if let testStore { return testStore.read(account) }
+#endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -58,6 +55,9 @@ enum KeychainStore {
 
     @discardableResult
     static func setData(_ account: String, _ data: Data) -> Bool {
+#if DEBUG
+        if let testStore { return testStore.write(account, data) }
+#endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -80,6 +80,9 @@ enum KeychainStore {
     }
 
     static func delete(_ account: String) {
+#if DEBUG
+        if let testStore { testStore.remove(account); return }
+#endif
         SecItemDelete([
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -87,3 +90,34 @@ enum KeychainStore {
         ] as CFDictionary)
     }
 }
+
+#if DEBUG
+/// The Keychain as tests see it. `readError` makes an account fail the way an
+/// item owned by another binary does: present, but unreadable.
+final class InMemoryKeychain: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String: Data] = [:]
+    private(set) var writes: [String] = []
+    var readError: [String: OSStatus] = [:]
+    var refusesWrites = false
+
+    func read(_ account: String) -> (value: Data?, status: OSStatus) {
+        lock.lock(); defer { lock.unlock() }
+        if let status = readError[account] { return (nil, status) }
+        guard let data = items[account] else { return (nil, errSecItemNotFound) }
+        return (data, errSecSuccess)
+    }
+
+    func write(_ account: String, _ data: Data) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !refusesWrites else { return false }
+        items[account] = data
+        writes.append(account)
+        return true
+    }
+
+    func remove(_ account: String) {
+        lock.lock(); items[account] = nil; lock.unlock()
+    }
+}
+#endif

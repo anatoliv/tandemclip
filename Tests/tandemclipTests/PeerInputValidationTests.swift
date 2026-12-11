@@ -9,9 +9,8 @@ import AppKit
 @MainActor
 final class PeerInputValidationTests: XCTestCase {
     private var root: URL!
-    private var savedItems: [NSPasteboardItem] = []
     private var savedTrusted: [String: String] = [:]
-    private let peer = DeviceIdentity()
+    private let peer = DeviceIdentity.peer()
 
     override func setUp() async throws {
         try await super.setUp()
@@ -19,24 +18,15 @@ final class PeerInputValidationTests: XCTestCase {
             .appendingPathComponent("tandemclip-peer-input-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root.appendingPathComponent("Received"),
                                                 withIntermediateDirectories: true)
-        savedItems = (NSPasteboard.general.pasteboardItems ?? []).map { item in
-            let copy = NSPasteboardItem()
-            for t in item.types {
-                if let d = item.data(forType: t) { copy.setData(d, forType: t) }
-            }
-            return copy
-        }
     }
 
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: root)
-        NSPasteboard.general.clearContents()
-        if !savedItems.isEmpty { NSPasteboard.general.writeObjects(savedItems) }
         try await super.tearDown()
     }
 
     private func makeEngine() -> SyncEngine {
-        let engine = SyncEngine(config: Config())
+        let engine = SyncEngine.isolated()
         engine.config.historyEnabled = true
         engine.watcher.receivedRoot = root.appendingPathComponent("Received", isDirectory: true)
         savedTrusted = engine.config.trustedDevices

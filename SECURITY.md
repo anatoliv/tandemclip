@@ -20,7 +20,7 @@ TandemClip is LAN-only clipboard sync between Macs that share a pairing code.
 The design defends against:
 
 - **An attacker on the same LAN** — being on the same Wi-Fi grants nothing. Every
-  peer connection is TLS 1.3 authenticated *and* encrypted with a pre-shared key
+  peer connection is TLS 1.2 authenticated *and* encrypted with a pre-shared key
   derived from the pairing code; a wrong code fails the handshake.
 - **A rogue or revoked device that once knew the code** — every peer must be
   approved by its Curve25519 signing-key fingerprint before clipboard data is
@@ -36,8 +36,13 @@ The design defends against:
 ## Security properties
 
 - **Pairing code** is the only shared secret. It is stretched with
-  PBKDF2-HMAC-SHA256 at 600,000 iterations and used as a PSK-TLS 1.3 pre-shared
-  key. Generated codes carry ~59 bits of entropy; custom codes are checked
+  PBKDF2-HMAC-SHA256 at 600,000 iterations and used as a PSK-TLS 1.2 pre-shared
+  key. Each connection adds its own ECDHE key exchange, so the code alone cannot
+  decrypt recorded traffic. Releases up to 0.25.7 lack that exchange: someone who
+  knows the code and records the traffic of a Mac still on one of them can read
+  it. Newer releases accept the older encryption so that such Macs keep working,
+  so someone with the code who can alter traffic in transit can still force it.
+  If a Mac you revoked is in the wrong hands, change the pairing code as well. Generated codes carry ~59 bits of entropy; custom codes are checked
   against a strength floor.
 - **Signed device identity.** Each install holds a Curve25519 keypair; every
   message is signed over its canonical form. The first message signs an

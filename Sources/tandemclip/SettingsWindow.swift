@@ -242,6 +242,7 @@ final class SettingsModel: ObservableObject {
     func addSSIDManually() {
         let s = newSSID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return }
+        guard !NetworkGuard.isHiddenName(s) else { ssidHint = Self.hiddenNetworkHint; return }
         if !allowedSSIDs.contains(s) { allowedSSIDs.append(s) }
         ssidHint = "Added “\(s)”."
         newSSID = ""
@@ -252,18 +253,18 @@ final class SettingsModel: ObservableObject {
             ssidHint = "Couldn't read the Wi-Fi name. Are you connected to Wi-Fi (not Ethernet/VPN)?"
             return
         }
-        // Add the current network so sync is allowed on it. If the OS scrubbed
-        // the name to a "<…>" placeholder (some environments do), it still gets
-        // added (hidden from the list) and matches the guard — just don't reveal
-        // the placeholder text in the confirmation.
-        let scrubbed = s.hasPrefix("<")
+        // macOS hid the name: the placeholder would match every hidden
+        // network, not just this one, so it can't go on the list.
+        guard !NetworkGuard.isHiddenName(s) else { ssidHint = Self.hiddenNetworkHint; return }
         if allowedSSIDs.contains(s) {
-            ssidHint = scrubbed ? "Current network is already allowed." : "“\(s)” is already in the list."
+            ssidHint = "“\(s)” is already in the list."
         } else {
             allowedSSIDs.append(s)
-            ssidHint = scrubbed ? "Added the current network." : "Added “\(s)”."
+            ssidHint = "Added “\(s)”."
         }
     }
+
+    static let hiddenNetworkHint = "macOS is hiding this network's name. Turn on TandemClip in System Settings → Privacy & Security → Location Services, then try again. Or turn on “Allow sync when Wi-Fi can't be verified” below."
     func removeSSID(_ ssid: String) {
         allowedSSIDs.removeAll { $0 == ssid }
     }
@@ -943,10 +944,10 @@ struct SettingsView: View {
                             .font(.caption).foregroundColor(.orange)
                     }
                     ForEach(model.allowedSSIDs, id: \.self) { ssid in
-                        let hidden = ssid.hasPrefix("<")
+                        let hidden = NetworkGuard.isHiddenName(ssid)
                         HStack(alignment: .top) {
                             Image(systemName: "wifi").foregroundColor(.secondary)
-                            Text(hidden ? "This network (name hidden on this Mac)" : ssid)
+                            Text(hidden ? "Any network whose name macOS hides from TandemClip" : ssid)
                                 .foregroundColor(hidden ? .secondary : .primary)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)   // full name, wrap if long
@@ -978,7 +979,7 @@ struct SettingsView: View {
             } footer: {
                 SettingsBullets(items: [
                     ("Wi-Fi networks", "when the list is on, sync runs only on these networks, so nothing is shared on coffee-shop Wi-Fi you haven't listed.", "security-wifi"),
-                    ("Allow sync when Wi-Fi can't be verified", "on Ethernet or VPN there's no network name to match, so sync pauses by default; turn this on to allow it there instead.", "security-wifi#can't be verified"),
+                    ("Allow sync when Wi-Fi can't be verified", "on Ethernet, VPN, or a network whose name macOS hides, there's no name to match, so sync pauses by default; turn this on to allow it there instead.", "security-wifi#can't be verified"),
                 ])
             }
         }

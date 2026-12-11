@@ -138,7 +138,7 @@ enum HelpCatalog {
         .init(id: "sync-recipes", category: "Settings — Sync", title: "Common setups (recipes)",
               body: "Two desks, one person: Mirror + Send & receive on both. Presentation Mac: Mirror + Receive only on it. Workstation + scratch Mac: Send only on the workstation. Occasional sharing between family Macs: Manual everywhere. Receive-everything-share-nothing: Manual + Apply incoming automatically. Temporarily stop sharing from any setup: the ✋ privacy hold in the picker."),
         .init(id: "sync-max-size", category: "Settings — Sync", title: "Max clipboard size",
-              body: "The biggest clip that will sync (default 5 MB, up to 100 MB; large clips travel in chunks automatically, and all Macs need a recent version past ~25 MB). Anything larger falls back to just its plain text, or is skipped if there's no text. Raise it if you often copy large images or files between Macs."),
+              body: "The biggest clip that will sync (default 5 MB, up to 100 MB; large clips travel in chunks automatically, and all Macs need a recent version past ~25 MB). Anything larger falls back to just its plain text, or is skipped if there's no text. When you copy several files at once, the ones that fit are sent, and the menu says how many were skipped. Raise it if you often copy large images or files between Macs."),
 
         // MARK: Settings — Content
         .init(id: "content-kinds", category: "Settings — Content", title: "What to sync",
@@ -146,7 +146,7 @@ enum HelpCatalog {
         .init(id: "content-storage", category: "Settings — Content", title: "Received-files storage",
               body: "Files received from your Macs are cached on disk so paste keeps working. Past the limit (10 MB to 1 GB, default 200 MB) the oldest clips are evicted automatically. Picking them from history re-materializes them. The clip currently on your clipboard is never evicted."),
         .init(id: "content-history", category: "Settings — Content", title: "History",
-              body: "Your clip history is kept **in memory for the session only**. Quitting clears it. **Keep clipboard history** is the master switch: turn it off and TandemClip stops remembering clips entirely (the count and picker controls disappear with it). With it on, choose how many clips to remember and how many the picker shows. **Clear History Now** empties the list and also wipes the received-files cache from disk."),
+              body: "Your clip history is kept **in memory for the session only**. Quitting clears it. **Keep clipboard history** is the master switch: turn it off and TandemClip stops remembering clips entirely (the count and picker controls disappear with it). With it on, choose how many clips to remember and how many the picker shows. **Clear History Now** empties the list and also wipes the received-files cache from disk. That includes a received file you could still paste: after clearing, copy it again on the Mac it came from."),
 
         // MARK: Settings — AI
         .init(id: "ai-setup", category: "Settings — AI", title: "Setting up AI cleanup",
@@ -168,9 +168,9 @@ enum HelpCatalog {
         .init(id: "security-pairing", category: "Settings — Security", title: "Pairing code",
               body: "The shared secret that keys the encryption. Enter the same code on every Mac; Apply re-keys immediately (peers drop until they have the new code); Regenerate makes a fresh strong one. Change it any time you suspect it leaked."),
         .init(id: "security-allowlist", category: "Settings — Security", title: "Trusted devices",
-              body: "Every Mac must be approved by its signing-key fingerprint before clipboard data can sync, even if it knows the pairing code. Compare the fingerprint displayed in Settings on the other Mac before selecting Trust. A reinstall or replacement Mac shows a changed key and stays blocked until you select Approve new key. Revoke a retired Mac here to cut it off without rotating the code everywhere."),
+              body: "Every Mac must be approved by its signing-key fingerprint before clipboard data can sync, even if it knows the pairing code. Compare the fingerprint displayed in Settings on the other Mac before selecting Trust. A reinstall or replacement Mac shows a changed key and stays blocked until you select Approve new key. Revoke a retired Mac here to cut it off without rotating the code everywhere. If you don't trust whoever has it now, change the pairing code on your other Macs too.\n\nIf you set up a Mac with **Migration Assistant**, TandemClip notices that its settings came from another Mac and gives it an identity of its own. Approve it on your other Macs as you would a new one. Update TandemClip on the old Mac before you migrate, or it can't tell."),
         .init(id: "security-wifi", category: "Settings — Security", title: "Wi-Fi allowlist",
-              body: "Restrict syncing to named Wi-Fi networks. Nothing is shared on networks you haven't listed. On Ethernet or VPN there's no Wi-Fi name to verify, so by default sync pauses there; the **“Allow sync when Wi-Fi can't be verified”** toggle (off by default) lets it run anyway on those connections.\n\nmacOS only hands apps the exact Wi-Fi name if you grant **Location** permission. Without it, TandemClip guesses the network a rougher way, so if a network won't add or shows a placeholder name, granting Location (the app will prompt) fixes it."),
+              body: "Restrict syncing to named Wi-Fi networks. Nothing is shared on networks you haven't listed. On Ethernet, VPN, or a network whose name macOS hides, there's no Wi-Fi name to verify, so by default sync pauses there; the **“Allow sync when Wi-Fi can't be verified”** toggle (off by default) lets it run anyway on those connections.\n\nmacOS only hands apps the exact Wi-Fi name if you grant **Location** permission. Without it macOS hides the name, so the network counts as one that can't be verified and can't be added to the list. Granting Location (the app will prompt) fixes it. If your list has an entry for **any network whose name macOS hides**, an older version added it and it allows every hidden network; remove it once Location is granted."),
 
         // MARK: Privacy
         .init(id: "privacy-lan", category: "Private by design", title: "No cloud, no relay",
@@ -188,7 +188,7 @@ enum HelpCatalog {
         .init(id: "ts-not-syncing", category: "Troubleshooting", title: "Not syncing?",
               body: "Check, in order:\n- Same **pairing code** on every Mac.\n- Approve each Mac's **fingerprint** under Settings → Security → Trusted devices on the other Mac.\n- Same **Wi-Fi**, and that network is allowed under Settings → Security (on Ethernet/VPN, either allow the unverifiable-network toggle or grant Location).\n- Not **paused** (menu) and not in **privacy hold** (✋).\n- The sender's **role** isn't Receive only.\n- The clip isn't over the **size limit**, and it isn't being held by Secret guard.\n\nStopped after sleep or a long idle? Use **Reconnect** in the menu. It rebuilds discovery and peer connections, which the automatic 5-second retry can't do once Bonjour discovery itself has gone stale."),
         .init(id: "ts-peer-missing", category: "Troubleshooting", title: "A Mac won't appear",
-              body: "Give it a moment after wake. Peers rediscover automatically every few seconds. Make sure the two Macs don't share a display name, and that your network allows Bonjour (some guest networks block it)."),
+              body: "Give it a moment after wake. Peers rediscover automatically every few seconds. If the menu says to update TandemClip on one of them, do that first: Macs on incompatible versions can't connect. Make sure the two Macs don't share a display name, and that your network allows Bonjour (some guest networks block it)."),
         .init(id: "ts-updates", category: "Troubleshooting", title: "Stay current",
               body: "Use \"Check for Updates…\" in the menu. Updates are signed and verified; the app can't be tricked into downgrading."),
     ]
@@ -200,6 +200,16 @@ enum HelpCatalog {
     /// Release history, newest first. Curated from the shipped versions so
     /// each entry tells you what actually changed and when.
     static let releases: [HelpRelease] = [
+        .init(version: "0.25.8", date: "December 10, 2026",
+              highlight: "Stronger encryption, and clearer notices when something can't sync.",
+              changes: [
+                .init(.improved, "Connections between your Macs use a fresh key every time, so knowing the pairing code is no longer enough to decrypt recorded traffic. Update all your Macs: one on an older version still connects the old way."),
+                .init(.improved, "The menu tells you when files were left out of a copy because they were too large or unreadable, and when a Mac can't sync until one side updates TandemClip."),
+                .init(.fixed, "A Mac set up from another with Migration Assistant gets its own identity instead of sharing the old Mac's, which stopped the two from syncing. Update the old Mac before you migrate, then approve the new one on your other Macs."),
+                .init(.fixed, "Large text clips near the size limit arrive."),
+                .init(.improved, "Wi-Fi allowlist: a network whose name macOS hides can no longer be added, because it matched every hidden network. Entries you already have keep working. With “Allow sync when Wi-Fi can't be verified” on, sync also runs on those networks."),
+                .init(.fixed, "The Open link quick action is only offered for web links, and home-folder paths are removed from error text in crash reports."),
+              ]),
         .init(version: "0.25.7", date: "December 9, 2026",
               highlight: "Security and reliability fixes for syncing between Macs.",
               changes: [

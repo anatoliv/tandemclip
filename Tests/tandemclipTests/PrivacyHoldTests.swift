@@ -7,12 +7,15 @@ import XCTest
 @MainActor
 final class PrivacyHoldTests: XCTestCase {
     private var engine: SyncEngine!
+    private var spy: SendSpy!
 
     override func setUp() async throws {
         try await super.setUp()
-        engine = SyncEngine(config: Config())
+        engine = SyncEngine.isolated()
         engine.config.historyEnabled = true
         engine.config.privacyHold = false
+        engine.config.mode = .mirror
+        spy = SendSpy(engine)
     }
 
     override func tearDown() async throws {
@@ -33,13 +36,15 @@ final class PrivacyHoldTests: XCTestCase {
         // Captured locally (history + shareable snapshot)…
         XCTAssertTrue(engine.history.contains { $0.hash == hash })
         XCTAssertNotNil(engine.currentClipInfo)
-        // …but never broadcast (lastSyncSource is only set after a send).
+        // …but no content left this Mac, and the menu doesn't claim it did.
+        XCTAssertEqual(spy.content.count, 0)
         XCTAssertNil(engine.lastSyncSource)
     }
 
     func testNoHoldBroadcastsAsUsual() {
         engine.config.privacyHold = false
-        _ = copyLocally("public text")
+        let hash = copyLocally("public text")
+        XCTAssertEqual(spy.content.map(\.hash), [hash])
         XCTAssertNotNil(engine.lastSyncSource, "mirror broadcast should mark the sync source")
     }
 
@@ -50,12 +55,13 @@ final class PrivacyHoldTests: XCTestCase {
         try? Data("x".utf8).write(to: f)
         defer { try? FileManager.default.removeItem(at: f) }
         XCTAssertEqual(engine.shareFiles([f]).sent, 0)
+        XCTAssertEqual(spy.content.count, 0)
     }
 }
 
 extension PrivacyHoldTests {
     func testShareTextBroadcastsAndRecordsHistory() {
-        let engine = SyncEngine(config: Config())
+        let engine = SyncEngine.isolated()
         engine.config.historyEnabled = true
         engine.config.privacyHold = false
         XCTAssertTrue(engine.shareText("shared via services"))

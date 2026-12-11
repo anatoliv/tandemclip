@@ -44,7 +44,7 @@ final class SecurityTests: XCTestCase {
     }
 
     func testSignedIdentityVerifiesAndRejectsTampering() {
-        let identity = DeviceIdentity()
+        let identity = DeviceIdentity.peer()
         var message = Message(type: .announce, deviceID: "d-peer", deviceName: "Peer")
         message.timestamp = 123
         message.hash = "abc"
@@ -64,7 +64,7 @@ final class SecurityTests: XCTestCase {
 
     func testLooksLikeSigningKeyDistinguishesKeysFromLegacyNames() {
         // A real Curve25519 signing public key is 32 raw bytes → base64.
-        XCTAssertTrue(Config.looksLikeSigningKey(DeviceIdentity().publicKeyBase64))
+        XCTAssertTrue(Config.looksLikeSigningKey(DeviceIdentity.peer().publicKeyBase64))
         // Legacy trustedDevices values were display names, not keys.
         XCTAssertFalse(Config.looksLikeSigningKey("MacBook Pro"))
         XCTAssertFalse(Config.looksLikeSigningKey(""))
@@ -83,17 +83,9 @@ final class SecurityTests: XCTestCase {
     }
 
     func testDevicePinRequiredEvenForOldDisabledPreference() {
-        let defaults = UserDefaults.standard
-        let oldSetting = defaults.object(forKey: "allowlistEnabled")
+        let defaults = MemoryDefaults()
         defaults.set(false, forKey: "allowlistEnabled")
-        defer {
-            if let oldSetting { defaults.set(oldSetting, forKey: "allowlistEnabled") }
-            else { defaults.removeObject(forKey: "allowlistEnabled") }
-        }
-
-        let config = Config()
-        let previous = config.trustedDevices
-        defer { config.trustedDevices = previous }
+        let config = Config.isolated(defaults: defaults)
         let id = "d-test-\(UUID().uuidString)"
         let key = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
 
@@ -106,7 +98,7 @@ final class SecurityTests: XCTestCase {
     }
 
     func testFirstFrameCarriesOnlySignedIdentity() {
-        let identity = DeviceIdentity()
+        let identity = DeviceIdentity.peer()
         let binding = Data(repeating: 0x42, count: 32)
         var hello = Message(type: .announce, deviceID: "d-peer", deviceName: "Peer")
         hello.channelBinding = binding.base64EncodedString()
@@ -134,7 +126,7 @@ final class SecurityTests: XCTestCase {
     }
 
     func testReconnectAnnouncementRespectsPauseAndNetworkGuard() {
-        let config = Config()
+        let config = Config.isolated()
         let previousRole = config.role
         let previousPreview = config.previewLevel
         let previousPause = config.paused
@@ -149,7 +141,7 @@ final class SecurityTests: XCTestCase {
         config.previewLevel = .metadata
         config.setPaused(false)
         config.privacyHold = false
-        let engine = SyncEngine(config: config)
+        let engine = SyncEngine.isolated(config: config)
         engine.networkAllowed = { true }
         let snapshot = ClipSnapshot(parts: [.text: Data("ordinary clip".utf8)])
         engine.watcher.onLocalCopy?(snapshot, snapshot.hash)
@@ -163,7 +155,7 @@ final class SecurityTests: XCTestCase {
     }
 
     func testTLSExporterMatchesBothEndsAndChangesPerConnection() throws {
-        let transport = Transport(config: Config())
+        let transport = Transport(config: Config.isolated())
         let queue = DispatchQueue(label: "tandemclip.tests.tls-exporter")
         let listener = try NWListener(using: transport.tlsParameters(), on: .any)
         let listenerReady = expectation(description: "TLS listener ready")
@@ -231,7 +223,7 @@ final class SecurityTests: XCTestCase {
     }
 
     func testChangedKeyNeedsExplicitReplacement() {
-        let config = Config()
+        let config = Config.isolated()
         let previous = config.trustedDevices
         defer { config.trustedDevices = previous }
         let id = "d-test-\(UUID().uuidString)"

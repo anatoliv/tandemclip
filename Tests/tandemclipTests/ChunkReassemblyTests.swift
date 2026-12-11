@@ -6,34 +6,11 @@ import AppKit
 /// memory a trusted peer can make us hold for incomplete transfers.
 @MainActor
 final class ChunkReassemblyTests: XCTestCase {
-    private var savedItems: [NSPasteboardItem] = []
-    private var savedMaxClip: Any?
-
-    override func setUp() async throws {
-        try await super.setUp()
-        savedMaxClip = UserDefaults.standard.object(forKey: "maxClipBytes")
-        savedItems = (NSPasteboard.general.pasteboardItems ?? []).map { item in
-            let copy = NSPasteboardItem()
-            for t in item.types {
-                if let d = item.data(forType: t) { copy.setData(d, forType: t) }
-            }
-            return copy
-        }
-    }
-
-    override func tearDown() async throws {
-        if let v = savedMaxClip { UserDefaults.standard.set(v, forKey: "maxClipBytes") }
-        else { UserDefaults.standard.removeObject(forKey: "maxClipBytes") }
-        NSPasteboard.general.clearContents()
-        if !savedItems.isEmpty { NSPasteboard.general.writeObjects(savedItems) }
-        try await super.tearDown()
-    }
-
     private var t: Double = Date().timeIntervalSince1970
-    private let peer = DeviceIdentity()
+    private let peer = DeviceIdentity.peer()
 
     private func makeEngine() -> SyncEngine {
-        let engine = SyncEngine(config: Config())
+        let engine = SyncEngine.isolated()
         engine.config.historyEnabled = true
         let savedMode = engine.config.mode
         let savedAuto = engine.config.autoApplyIncoming

@@ -92,25 +92,14 @@ final class LowSeverityFixTests: XCTestCase {
     /// clear the clipboard and leave it empty.
     @MainActor
     func testFailedFileWriteLeavesClipboardAlone() throws {
-        let saved = (NSPasteboard.general.pasteboardItems ?? []).map { item -> NSPasteboardItem in
-            let copy = NSPasteboardItem()
-            for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
-            return copy
-        }
-        defer {
-            NSPasteboard.general.clearContents()
-            if !saved.isEmpty { NSPasteboard.general.writeObjects(saved) }
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("keep me", forType: .string)
-
         let blocker = tmp.appendingPathComponent("not-a-dir")
         try Data().write(to: blocker)                 // a file where the cache dir should be
-        let watcher = ClipboardWatcher()
+        let watcher = ClipboardWatcher.isolated()
         watcher.receivedRoot = blocker
+        watcher.pasteboard.setString("keep me", forType: .string)
         let urls = watcher.write(ClipSnapshot(parts: [:], files: [ClipFile(name: "a.bin", data: Data([1]))]))
 
         XCTAssertTrue(urls.isEmpty)
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "keep me")
+        XCTAssertEqual(watcher.pasteboard.string(forType: .string), "keep me")
     }
 }

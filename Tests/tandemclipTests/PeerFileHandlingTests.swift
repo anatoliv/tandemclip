@@ -63,21 +63,12 @@ final class PeerFileHandlingTests: XCTestCase {
     /// other on the receiving Mac.
     @MainActor
     func testSameBasenameFilesBothSurvive() throws {
-        let watcher = ClipboardWatcher()
+        let watcher = ClipboardWatcher.isolated()
         watcher.receivedRoot = tmp
         let snap = ClipSnapshot(parts: [:], files: [
             ClipFile(name: "a/report.pdf", data: Data("first".utf8)),
             ClipFile(name: "b/report.pdf", data: Data("second".utf8)),
         ])
-        let saved = (NSPasteboard.general.pasteboardItems ?? []).map { item -> NSPasteboardItem in
-            let copy = NSPasteboardItem()
-            for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
-            return copy
-        }
-        defer {
-            NSPasteboard.general.clearContents()
-            if !saved.isEmpty { NSPasteboard.general.writeObjects(saved) }
-        }
         let urls = watcher.write(snap)
         XCTAssertEqual(Set(urls).count, 2, "each file gets its own path")
         let contents = Set(urls.compactMap { try? String(contentsOf: $0, encoding: .utf8) })

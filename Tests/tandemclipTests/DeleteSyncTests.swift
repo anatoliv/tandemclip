@@ -4,31 +4,12 @@ import AppKit
 
 @MainActor
 final class DeleteSyncTests: XCTestCase {
-    // Deleting the current clip clears the system pasteboard — preserve the
-    // user's clipboard across these tests.
-    private var savedItems: [NSPasteboardItem] = []
 
-    override func setUp() async throws {
-        try await super.setUp()
-        savedItems = (NSPasteboard.general.pasteboardItems ?? []).map { item in
-            let copy = NSPasteboardItem()
-            for t in item.types {
-                if let d = item.data(forType: t) { copy.setData(d, forType: t) }
-            }
-            return copy
-        }
-    }
-
-    override func tearDown() async throws {
-        NSPasteboard.general.clearContents()
-        if !savedItems.isEmpty { NSPasteboard.general.writeObjects(savedItems) }
-        try await super.tearDown()
-    }
     /// A delete is a signed action keyed by hash — tampering with the hash must
     /// invalidate the signature, or a MITM could redirect a deletion at a
     /// different clip.
     func testDeleteMessageSignatureCoversHash() {
-        let identity = DeviceIdentity()
+        let identity = DeviceIdentity.peer()
         var m = Message(type: .delete, deviceID: "d-peer", deviceName: "Peer")
         m.timestamp = 456
         m.hash = "deadbeef"
@@ -65,7 +46,7 @@ final class DeleteSyncTests: XCTestCase {
     /// Build an engine without calling start() — no watcher timer, no
     /// networking; broadcasts go to a transport with zero connections.
     private func makeEngine() -> SyncEngine {
-        let engine = SyncEngine(config: Config())
+        let engine = SyncEngine.isolated()
         engine.config.historyEnabled = true
         return engine
     }
@@ -90,7 +71,7 @@ final class DeleteSyncTests: XCTestCase {
         let hash = seedLocalClip(engine, "delete me remotely")
         XCTAssertTrue(engine.history.contains { $0.hash == hash })
 
-        let peerIdentity = DeviceIdentity()
+        let peerIdentity = DeviceIdentity.peer()
         let previous = engine.config.trustedDevices
         var trusted = previous
         trusted["d-test-peer"] = peerIdentity.publicKeyBase64
@@ -115,7 +96,7 @@ final class DeleteSyncTests: XCTestCase {
         let engine = makeEngine()
         let hash = seedLocalClip(engine, "replay target")
 
-        let peerIdentity = DeviceIdentity()
+        let peerIdentity = DeviceIdentity.peer()
         let previous = engine.config.trustedDevices
         var trusted = previous
         trusted["d-test-peer"] = peerIdentity.publicKeyBase64

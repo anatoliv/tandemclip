@@ -24,7 +24,7 @@ final class PinnedClipsTests: XCTestCase {
     }
 
     func testEnginePinUnpinAndIncomingPin() {
-        let engine = SyncEngine(config: Config())
+        let engine = SyncEngine.isolated()
         engine.config.historyEnabled = true
         let it = item("pin me \(UUID().uuidString)")
         defer { engine.unpin(hash: it.hash) }   // leave no persisted residue
@@ -39,7 +39,7 @@ final class PinnedClipsTests: XCTestCase {
         XCTAssertFalse(engine.pins.contains { $0.hash == it.hash })
 
         // Incoming signed pin from a trusted peer lands in the store.
-        let identity = DeviceIdentity()
+        let identity = DeviceIdentity.peer()
         let previous = engine.config.trustedDevices
         var trusted = previous
         trusted["d-test-peer"] = identity.publicKeyBase64
@@ -62,7 +62,7 @@ final class PinnedClipsTests: XCTestCase {
     }
 
     func testDeleteEverywhereUnpins() {
-        let engine = SyncEngine(config: Config())
+        let engine = SyncEngine.isolated()
         engine.config.historyEnabled = true
         let it = item("delete unpins \(UUID().uuidString)")
         XCTAssertTrue(engine.pin(it))
@@ -71,7 +71,7 @@ final class PinnedClipsTests: XCTestCase {
     }
 
     func testOversizedClipRefusesToPin() {
-        let engine = SyncEngine(config: Config())
+        let engine = SyncEngine.isolated()
         let big = HistoryItem(
             snapshot: ClipSnapshot(parts: [.text: Data(repeating: 65, count: engine.config.maxClipBytes + 1)]),
             hash: "big", timestamp: 0, label: "big", source: "Home")

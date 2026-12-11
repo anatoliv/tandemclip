@@ -235,6 +235,7 @@ final class CrashReportingTests: XCTestCase {
             environment["TANDEMCLIP_CRASHBOX_CONFIG_FILE"] = absent
             environment["REQUIRE_CRASHBOX"] = requireCrashbox ? "1" : "0"
             environment["TANDEMCLIP_REPORTING_DISABLED_ROLLBACK"] = rollback ? "1" : "0"
+            environment.removeValue(forKey: "IDENTITY")  // a release exports it, and the gate runs this test
             if rollback {
                 environment["IDENTITY"] = "Developer ID Application: Test (ABCDEFGHIJ)"
                 environment["ALLOW_DIRTY_IDENTITY"] = "1"

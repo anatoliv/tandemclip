@@ -50,13 +50,17 @@ final class PickerModelPrivacySyncTests: XCTestCase {
     /// agree after a re-seed, including when the picker was built with the
     /// opposite value.
     func testReseedAdoptsExternalChange() {
-        let m = makeModel()
-        m.privacyHold = false          // panel built while sharing
+        let config = Config.isolated()
+        config.privacyHold = false
+        let picker = ClipboardPickerController(config: config, engine: .isolated(config: config))
+        let m = picker.loadModel()     // built while sharing
+        XCTAssertFalse(m.privacyHold)
         m.onPrivacyChange = { (_: Bool) in XCTFail("re-seed must not report a user action") }
 
         // Menu bar turned it on; the picker re-reads config.
-        let configValue = true
-        m.privacyHold = configValue
+        config.privacyHold = true
+        XCTAssertFalse(m.privacyHold, "nothing re-reads config by itself")
+        picker.syncPrivacyHold()
 
         XCTAssertTrue(m.privacyHold, "the picker must adopt a change made outside it")
     }
@@ -68,7 +72,7 @@ final class PickerModelPrivacySyncTests: XCTestCase {
     /// picker would silently show the wrong state, which is the failure this
     /// pins. Nothing else in the suite asserts that post.
     func testTogglingConfigPrivacyHoldPersistsAndPostsDidChange() {
-        let config = Config()
+        let config = Config.isolated()
         let original = config.privacyHold
         defer { config.privacyHold = original }
 

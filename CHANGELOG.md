@@ -6,6 +6,31 @@ All notable changes to TandemClip are documented here. The format is based on
 
 ## Unreleased
 
+## [0.25.8] · 2026-12-10
+- A Mac set up from another one with Migration Assistant gets its own TandemClip
+  identity instead of sharing the old Mac's, which stopped the two from ever
+  syncing. The menu says when that happened; approve the Mac on your others.
+  It needs this version on the old Mac before you migrate.
+- The menu says when files were left out of a copy because they were too large
+  or unreadable, and when a Mac can't sync until one side updates TandemClip.
+- Wi-Fi allowlist: a network whose name macOS hides counts as unverifiable and
+  can no longer be added to the list, where it matched every hidden network.
+  Entries already on a list keep working until you remove them. With "Allow
+  sync when Wi-Fi can't be verified" on, sync now runs on those networks too.
+- Large text clips near the size limit arrive. They were sent twice over, which
+  could exceed what the receiving Mac accepts.
+- Security: connections between Macs use a fresh key for each connection, so
+  knowing the pairing code is no longer enough to decrypt recorded traffic.
+  Both Macs need this version; with an older one the previous encryption is
+  used. The docs said TLS 1.3 where connections have always been TLS 1.2.
+- Security: the Open link quick action is only offered for web links, and
+  home-folder paths are removed from error text in crash reports.
+- The LaunchAgent file is gone; use Launch at login in Settings.
+- Building: `swift test` no longer touches your Keychain, settings, clipboard or
+  pins, and runs in the release gate. The gate requires the appcast to
+  advertise exactly the build being released, and `FORCE_REBUILD` refuses a
+  version that is already published.
+
 ## [0.25.7] · 2026-12-09
 - Security: a Mac in your mesh can no longer make TandemClip delete files
   outside its own received-files folder. Every clip hash from another Mac must
